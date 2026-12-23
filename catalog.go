@@ -90,6 +90,8 @@ type Catalog struct {
 	elements   map[int32][]string // combo -> element ids
 	colorWords map[string]bool
 	variants   map[string][]string // "10497" -> ["10497-1"]
+	packs      map[string]string   // "col03-12" -> "8803-12"
+	altNum     map[string]string   // "8803-12" -> "col03-12"
 	traits     map[string]figTraits
 	faceUses   map[string]int // face -> number of figures in the whole catalogue
 
@@ -272,6 +274,7 @@ func loadCatalog(dir string) (*Catalog, error) {
 	for _, v := range c.variants {
 		sort.Slice(v, func(i, j int) bool { return lessNum(v[i], v[j]) })
 	}
+	c.loadCollectibles()
 
 	// A set can have several inventory versions. The newest one is the one whose
 	// totals agree with the official piece count.
@@ -522,6 +525,9 @@ func (c *Catalog) resolve(input string) (num string, options []string) {
 	}
 	if s, ok := c.Sets[m[1]]; ok {
 		return s.Num, nil
+	}
+	if n, ok := c.packs[colNumber(m[1])]; ok {
+		return n, nil
 	}
 	v := c.variants[strings.ToLower(m[1])]
 	if len(v) == 1 {

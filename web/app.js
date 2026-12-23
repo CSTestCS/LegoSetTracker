@@ -207,7 +207,7 @@ async function pageSets(isCurrent) {
       </select></label><label class="row" style="gap:8px">Status <select id="st">${options([['', 'Any'], ...STATUSES], state.setStatus)}</select></label>
       <span class="grow"></span><a class="btn" href="/export/sets.csv" download>Export CSV</a></div>
     <div class="grid" id="grid"></div>`
-    : `<div class="empty"><h2>Add your first set</h2><p>Type the number printed on the box or instructions. You can paste several numbers at once.</p></div>`}
+    : `<div class="empty"><h2>Add your first set</h2><p>Type the number printed on the box or instructions. You can paste several numbers at once. Collectible minifigures work too: col03-12.</p></div>`}
   </div>`;
   setupAdd();
   if (!d.sets.length) return $('#setno').focus();
@@ -219,9 +219,9 @@ async function pageSets(isCurrent) {
       name: (a, b) => a.name.localeCompare(b.name), year: (a, b) => b.year - a.year,
       theme: (a, b) => a.theme.localeCompare(b.theme) || a.name.localeCompare(b.name), pieces: (a, b) => b.pieces - a.pieces,
     }[state.setSort];
-    const list = d.sets.map((s, i) => ({ ...s, i })).filter(s => `${s.num} ${s.name} ${s.theme} ${s.year}`.toLowerCase().includes(q) && (!state.setStatus || s.copies.some(c => c.status === state.setStatus))).sort(cmp);
+    const list = d.sets.map((s, i) => ({ ...s, i })).filter(s => `${s.num} ${s.alt || ''} ${s.name} ${s.theme} ${s.year}`.toLowerCase().includes(q) && (!state.setStatus || s.copies.some(c => c.status === state.setStatus))).sort(cmp);
     $('#grid').innerHTML = list.map(s => `<a class="card" href="${setHref(s.num)}">${image(s.img, 'shot', 400)}
-      <span class="body"><strong>${esc(s.name)}</strong><span class="dim">${esc(s.num)}${s.year ? ` · ${s.year}` : ''}</span>
+      <span class="body"><strong>${esc(s.name)}</strong><span class="dim">${setNums(s)}${s.year ? ` · ${s.year}` : ''}</span>
       <span class="dim">${esc(s.theme)}</span><span class="row" style="margin-top:auto;padding-top:6px;gap:8px"><span class="num">${plural(s.pieces, 'piece')}</span>
       ${s.qty > 1 ? `<span class="badge">×${s.qty}</span>` : ''}</span><span class="states">${s.copies.map(stateTag).join('')}</span></span></a>`).join('')
       || '<p class="dim">None of your sets match that filter.</p>';
@@ -232,8 +232,10 @@ async function pageSets(isCurrent) {
   draw();
 }
 
+// Collectible minifigure packs also have the number collectors use: 8803-12 is col03-12.
+const setNums = s => esc(s.num) + (s.alt ? ` · ${esc(s.alt)}` : '');
 const pickRow = s => `<button type="button" class="pick" data-num="${esc(s.num)}">${image(s.img, 'mini')}
-  <span class="grow"><strong>${esc(s.name)}</strong><br><span class="dim">${esc(s.num)} · ${s.year} · ${plural(s.numParts, 'piece')}</span></span></button>`;
+  <span class="grow"><strong>${esc(s.name)}</strong><br><span class="dim">${setNums(s)} · ${s.year} · ${plural(s.numParts, 'piece')}</span></span></button>`;
 
 function setupAdd() {
   const form = $('#add'), input = $('#setno'), box = $('.suggest', form);
@@ -283,17 +285,19 @@ function setupAdd() {
 // Resolves with the minifigures that the chosen sets brought into the library.
 function choose(r) {
   const fresh = [];
-  openDialog(`<h2 style="margin-top:0">Which set do you have?</h2>
+  openDialog(`<h2 style="margin-top:0">${r.ambiguous.every(a => a.series) ? 'Which minifigures do you have?' : 'Which set do you have?'}</h2>
     ${r.notFound.length ? `<p class="note bad" style="margin-bottom:12px">No set found for: ${esc(r.notFound.join(', '))}</p>` : ''}
-    ${r.ambiguous.map(a => `<div class="choice"><p style="margin:14px 0 6px">LEGO used the number <strong>${esc(a.input)}</strong> more than once:</p>${a.options.map(pickRow).join('')}</div>`).join('')}
-    <div class="actions"><button class="btn" data-close>Skip</button></div>`);
+    ${r.ambiguous.map(a => `<div class="choice"${a.series ? ' data-series' : ''}><p style="margin:14px 0 6px">${a.series ? `Choose each one you have from <strong>${esc(a.input)}</strong>:` : `LEGO used the number <strong>${esc(a.input)}</strong> more than once:`}</p>${a.options.map(pickRow).join('')}</div>`).join('')}
+    <div class="actions"><button class="btn" data-close>${r.ambiguous.some(a => a.series) ? 'Done' : 'Skip'}</button></div>`);
   $$('.pick', dialog).forEach(b => b.onclick = async () => {
+    b.disabled = true; // a double click must not add it twice
     try {
       const x = await api('/api/sets', { input: b.dataset.num });
       toast(`Added ${x.added[0].num} ${x.added[0].name}`);
       fresh.push(...x.newFigs);
-    } catch (e) { return toast(e.message); }
-    b.closest('.choice').remove();
+    } catch (e) { b.disabled = false; return toast(e.message); }
+    if (b.closest('[data-series]')) b.insertAdjacentHTML('beforeend', '<span class="state complete">Added</span>');
+    else b.closest('.choice').remove();
     if (!$('.choice', dialog)) dialog.close();
     route();
   });
@@ -314,7 +318,7 @@ async function pageSet(isCurrent, id) {
   const pieces = s.parts.reduce((a, p) => a + p.qty, 0), figs = s.figs.reduce((a, f) => a + f.qty, 0);
   const tabs = [['parts', `Parts (${num(pieces)})`], ['figs', `Minifigures (${num(figs)})`], ['inst', 'Instructions']];
   main.innerHTML = `<div class="wrap"><a href="#/sets">All sets</a>
-    <div class="hero">${image(s.img, 'shot', 400)}<div><span class="dim">${esc(s.num)}</span><h1>${esc(s.name)}</h1>
+    <div class="hero">${image(s.img, 'shot', 400)}<div><span class="dim">${setNums(s)}</span><h1>${esc(s.name)}</h1>
       <dl class="facts"><dt>Released</dt><dd>${s.year}</dd><dt>Theme</dt><dd>${esc(s.theme)}</dd><dt>Pieces</dt><dd>${num(s.numParts)}</dd>
       ${s.subsets.length ? `<dt>Includes</dt><dd>${s.subsets.map(x => `<a href="${setHref(x.num)}">${esc(x.num)} ${esc(x.name)}</a>${x.qty > 1 ? ` ×${x.qty}` : ''}`).join('<br>')}</dd>` : ''}</dl>
       <div class="row" style="margin-top:18px">${s.qty ? `<span>Copies owned</span><span class="stepper"><button data-d="-1" aria-label="One fewer">−</button><span>${s.qty}</span><button data-d="1" aria-label="One more">+</button></span>

@@ -128,7 +128,7 @@ func (c *Catalog) setJSON(num string) obj {
 	if s == nil {
 		return obj{"num": num, "name": "Unknown set", "year": 0, "theme": "", "numParts": 0, "img": "", "missing": true}
 	}
-	return obj{"num": s.Num, "name": s.Name, "year": s.Year, "theme": c.themeName(s.Theme), "numParts": s.NumParts, "img": s.Img}
+	return obj{"num": s.Num, "name": s.Name, "year": s.Year, "theme": c.themeName(s.Theme), "numParts": s.NumParts, "img": s.Img, "alt": c.altNum[num]}
 }
 
 func (c *Catalog) partJSON(ci int32) obj {
@@ -169,10 +169,10 @@ func (a *App) hSuggest(w http.ResponseWriter, r *http.Request, c *Catalog, o *Ow
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	out := []obj{}
 	if len(q) >= 2 {
-		words := strings.Fields(q)
+		words, col := strings.Fields(q), colNumber(q)
 		var byName []string
 		for _, n := range c.SetOrder {
-			if strings.HasPrefix(strings.ToLower(n), q) {
+			if strings.HasPrefix(strings.ToLower(n), q) || len(col) > 4 && strings.HasPrefix(c.altNum[n], col) {
 				if out = append(out, c.setJSON(n)); len(out) == 8 {
 					break
 				}
@@ -236,7 +236,7 @@ func (a *App) hAddSets(w http.ResponseWriter, r *http.Request, c *Catalog, o *Ow
 			for _, x := range opts {
 				js = append(js, c.setJSON(x))
 			}
-			ambiguous = append(ambiguous, obj{"input": t, "options": js})
+			ambiguous = append(ambiguous, obj{"input": t, "options": js, "series": c.altNum[opts[len(opts)/2]] != ""})
 		default:
 			notFound = append(notFound, t)
 		}

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -136,6 +137,36 @@ func TestResolve(t *testing.T) {
 	}
 	if n, opts := c.resolve("10"); n != "" || len(opts) != 2 {
 		t.Errorf("a reused number should offer a choice, got %q %v", n, opts)
+	}
+}
+
+func TestCollectibles(t *testing.T) {
+	c := &Catalog{Sets: map[string]*Set{}, variants: map[string][]string{},
+		Themes: map[int][2]string{3: {"Series 3 Minifigures", ""}, 10: {"Series 10 Minifigures", ""}, 9: {"Other", ""}}}
+	add := func(base string, n, theme int, name string) {
+		num := base + "-" + strconv.Itoa(n)
+		c.Sets[num] = &Set{Num: num, Name: name, Theme: theme}
+		c.SetOrder = append(c.SetOrder, num)
+		c.variants[base] = append(c.variants[base], num)
+	}
+	for base, theme := range map[string]int{"8803": 3, "71001": 10, "71022": 9} {
+		add(base, 0, theme, "Series - Random Bag")
+		for i := 1; i <= 16; i++ {
+			add(base, i, theme, "Figure")
+		}
+		add(base, 17, theme, "Series - Complete - All Sets")
+	}
+	add("71001", 19, 10, "Mr. Gold")
+	add("4600000", 1, 3, "Series 3 box")
+	c.loadCollectibles()
+	for in, want := range map[string]string{"col03-12": "8803-12", "COL3-012": "8803-12", "8803-12": "8803-12", "col10-17": "71001-19",
+		"colhp-1": "71022-1", "col03-17": "", "col03-0": "", "col99-1": "", "col03-": ""} {
+		if got, _ := c.resolve(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+	if n, opts := c.resolve("col03"); n != "" || len(opts) != 16 {
+		t.Errorf("a series alone should offer its 16 figures, got %q %v", n, opts)
 	}
 }
 

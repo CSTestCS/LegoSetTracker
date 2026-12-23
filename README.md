@@ -11,6 +11,9 @@ because the file is not code-signed: choose **More info**, then **Run anyway**.
 
 - **Sets**: type a set number and press Enter, or paste several at once. If LEGO
   reused a number, you choose which set you have. You can also search by name.
+- **Collectible minifigures**: add single figures by the number collectors use, such
+  as `col03-12` or `colhp-1`, or by LEGO's (`8803-12`). Type the series alone
+  (`col03`) to pick from all of its figures.
 - **Completeness**: a new set starts as Unknown; set it to Incomplete or Complete on
   its page. While it is Incomplete you can mark each piece as found, including
   minifigure pieces. Once everything is found it becomes Complete by itself. Reset
