@@ -203,7 +203,5 @@ code { font-family: Consolas, monospace; font-size: 13px; overflow-wrap: anywher
 .sticky { position: sticky; bottom: 0; background: var(--panel); padding: 14px 0; margin: 6px 0 -24px; align-items: center; }
 
 .linkish { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
-.keys { display: grid; gap: 10px; max-width: 460px; }
-.keys label { display: grid; gap: 4px; }
 .stats .bad { color: var(--danger); }
 a.pick { color: inherit; text-decoration: none; }

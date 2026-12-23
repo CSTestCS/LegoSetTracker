@@ -14,10 +14,12 @@ because the file is not code-signed: choose **More info**, then **Run anyway**.
 - **Collectible minifigures**: add single figures by the number collectors use, such
   as `col03-12` or `colhp-1`, or by LEGO's (`8803-12`). Type the series alone
   (`col03`) to pick from all of its figures.
-- **Value**: the totals above your sets include their approximate value: the lowest
-  price for a used copy from US stores on BrickLink now, added up. This needs your
-  own BrickLink API keys (Settings). Prices refresh after six hours, as BrickLink's
-  terms require. Sets nobody in the US is selling used are listed and left out.
+- **Value**: the totals above your sets include what they are worth used. For each
+  set the app takes the lowest price on [Brick Owl](https://www.brickowl.com/) for a
+  complete used copy in a US store. Without one it uses a store in another country
+  that ships to the US, then an incomplete copy. Click the link beside the total to
+  see which sets that applies to. This needs a Brick Owl API key (Settings); an
+  ordinary account is enough. Prices refresh after 12 hours.
 - **Completeness**: a new set starts as Unknown; set it to Incomplete or Complete on
   its page. While it is Incomplete you can mark each piece as found, including
   minifigure pieces. Once everything is found it becomes Complete by itself. Reset
@@ -56,8 +58,8 @@ again. API keys are saved in the first folder too, so do not share it. Images lo
 
 - Names and faces come from catalogue descriptions. Blank heads and descriptions such
   as "Man, Blue Jacket" are not treated as a shared face or name.
-- The lowest used price is often for an incomplete or worn copy. The value does not
-  depend on a set's status here, and it leaves out shipping and tax.
+- The value is an estimate from asking prices on Brick Owl. It does not depend on a
+  set's status here, and it leaves out shipping and tax.
 - Part totals are what each set contained when new, even while a set is Incomplete.
 - Sizes come from part names, because the catalogue has no size field. Parts
   without a size in their name (most minifigure parts, for example) are not found
@@ -81,7 +83,7 @@ go run . -serve 127.0.0.1:8321 -data ./dist/dev
 | `progress.go` | Set status and found pieces |
 | `characters.go`, `characters_api.go` | Minifigure library and matching |
 | `collectible.go` | Collectors' numbers for minifigure series |
-| `prices.go` | BrickLink prices |
+| `prices.go` | Brick Owl prices |
 | `attachments.go` | PDFs attached to sets |
 | `instructions.go` | LEGO.com booklets and Rebrickable alternates |
 | `app.go`, `server.go` | Startup, catalogue updates, local API |

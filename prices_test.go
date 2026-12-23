@@ -2,9 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,55 +12,74 @@ import (
 	"time"
 )
 
-// The example from the OAuth Core 1.0 specification, appendix A.
-func TestOAuthSignature(t *testing.T) {
-	k := BrickLinkKeys{"dpf43f3p2l4k3l03", "kd94hf93k423kf44", "nnch734d00sl2jdk", "pfkkdhi9sl3r4s00"}
-	h := oauthHeader(k, "http://photos.example.net/photos", url.Values{"file": {"vacation.jpg"}, "size": {"original"}}, "kllo9940pd9333jh", "1191242096")
-	if !strings.Contains(h, `oauth_signature="tR3%2BTy81lMeYAr%2FFid0kMTYa%2FWM%3D"`) {
-		t.Error(h)
+func TestOwlIDs(t *testing.T) {
+	c := fixtureCatalog(t)
+	c.altNum["100-1"] = "col99-1" // the fixture's set 100-1 holds one figure
+	var got []string
+	for _, x := range c.owlIDs("100-1") {
+		got = append(got, x.itemType+" "+x.idType+" "+x.id)
 	}
-}
-
-func TestBrickLinkNumber(t *testing.T) {
-	c := &Catalog{Sets: map[string]*Set{}, altNum: map[string]string{"8803-12": "col03-12"}, series: map[string]bool{"8803": true}}
-	for n, name := range map[string]string{"8803-0": "Random Bag", "8803-12": "Gorilla Suit Guy", "8803-17": "Series 3 - Complete - All Sets", "71045-14": "x", "8803-18": "Sealed Box", "10497-1": "Galaxy Explorer"} {
-		c.Sets[n] = &Set{Num: n, Name: name}
-	}
-	for in, want := range map[string]string{"8803-0": "8803-1", "8803-12": "col03-12", "8803-17": "8803-2", "8803-18": "", "10497-1": "10497-1"} {
-		if got := c.brickLinkNumber(in); got != want {
-			t.Errorf("%s: got %q, want %q", in, got, want)
-		}
+	want := "Set rebrickable_id 100-1,Set set_number 100-1,Set bl_item_no col99-1,Minifigure rebrickable_id fig-1,Gear set_number 100-1"
+	if strings.Join(got, ",") != want {
+		t.Error(got)
 	}
 }
 
 func TestValue(t *testing.T) {
 	var mu sync.Mutex
-	calls, meta := 0, ""
+	calls, answer, status := 0, "", 200
+	set := func(a string, s int) { mu.Lock(); answer, status = a, s; mu.Unlock() }
+	lot := func(con, price, currency string, open bool) string {
+		b, _ := json.Marshal(map[string]any{"con": con, "price": price, "base_currency": currency, "open": open})
+		return string(b)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		if r.URL.Path == "/rates" {
+			w.Write([]byte(`<Cube currency='USD' rate='1.5'/><Cube currency='GBP' rate='0.75'/>`))
+			return
+		}
 		calls++
+		if r.Header.Get("Authorization") != "Bearer k" || r.Header.Get("User-Agent") != brickOwlAgent {
+			t.Errorf("headers: %v", r.Header)
+		}
+		if answer != "" {
+			w.WriteHeader(status)
+			w.Write([]byte(answer))
+			return
+		}
 		q := r.URL.Query()
-		if q.Get("guide_type") != "stock" || q.Get("new_or_used") != "U" || q.Get("country_code") != "US" || q.Get("currency_code") != "USD" {
+		if r.URL.Path == "/catalog/id_lookup" {
+			item := map[string]string{"100-1 rebrickable_id": "b100", "200-1 set_number": "b200", "300-1 rebrickable_id": "b300", "10497-1 set_number": "b1"}[q.Get("id")+" "+q.Get("id_type")]
+			if q.Get("type") != "Set" || item == "" {
+				w.Write([]byte(`{"boids":[]}`))
+				return
+			}
+			w.Write([]byte(`{"boids":["` + item + `"]}`))
+			return
+		}
+		if q.Get("country") != "US" {
 			t.Errorf("wrong question: %s", r.URL)
 		}
-		if meta != "" {
-			w.Write([]byte(meta))
-			return
+		switch q.Get("boid") + q.Get("store_country") {
+		case "b100US": // new, incomplete and closed offers are cheaper, and must not count
+			w.Write([]byte(`{"1":` + lot("usedg", "10.25", "USD", true) + `,"2":` + lot("usedc", "12", "USD", true) + `,"3":` + lot("new", "1", "USD", true) +
+				`,"4":` + lot("usedi", "2", "USD", true) + `,"5":` + lot("usedc", "3", "USD", false) + `}`))
+		case "b200": // 3 pounds are 6 dollars at these rates, 5 euros are 7.50
+			w.Write([]byte(`{"1":` + lot("usedc", "5", "EUR", true) + `,"2":` + lot("usedn", "3", "GBP", true) + `,"3":` + lot("usedc", "1", "XXX", true) + `}`))
+		case "b300US":
+			w.Write([]byte(`{"1":` + lot("usedi", "4", "USD", true) + `}`))
+		default:
+			w.Write([]byte(`[]`))
 		}
-		price := map[string]string{"/items/SET/100-1/price": "10.2500", "/items/SET/200-1/price": "0.0000", "/items/SET/10497-1/price": "50.0000"}[r.URL.Path]
-		if price == "" {
-			w.Write([]byte(`{"meta":{"description":"","message":"RESOURCE_NOT_FOUND","code":404}}`))
-			return
-		}
-		w.Write([]byte(`{"meta":{"description":"OK","message":"OK","code":200},"data":{"new_or_used":"U","currency_code":"USD","min_price":"` + price + `","price_detail":[]}}`))
 	}))
 	defer srv.Close()
 	app, err := newApp(filepath.Join(t.TempDir(), "d"), filepath.Join(t.TempDir(), "c"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.brickLinkURL = srv.URL
+	app.brickOwlURL, app.ratesURL = srv.URL, srv.URL+"/rates"
 	app.settings.RebrickableKey = "keep"
 	app.install(fixtureCatalog(t))
 	h := app.handler("app")
@@ -75,8 +94,9 @@ func TestValue(t *testing.T) {
 		return w.Code, m
 	}
 	settled := func(path string) map[string]any {
-		for range 300 {
-			if _, m := call("GET", path, ""); m["running"] != true {
+		call("GET", path, "")
+		for range 600 {
+			if _, m := call("GET", "/api/value", ""); m["running"] != true {
 				return m
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -84,51 +104,54 @@ func TestValue(t *testing.T) {
 		t.Fatal("prices never finished")
 		return nil
 	}
-	call("POST", "/api/sets", `{"input":"100 100 200 10-1"}`)
-	if _, m := call("GET", "/api/value", ""); m["needsKeys"] != true || calls != 0 {
-		t.Fatalf("without keys nothing may be asked: %v", m)
+	near := func(v any, want float64) bool { return math.Abs(v.(float64)-want) < 1e-9 }
+
+	call("POST", "/api/sets", `{"input":"100 100 200 300 10-1"}`)
+	if _, m := call("GET", "/api/value", ""); m["needsKey"] != true || calls != 0 {
+		t.Fatalf("without a key nothing may be asked: %v", m)
 	}
-	keys := `{"consumerKey":"a","consumerSecret":"b","token":"c","tokenSecret":" d "}`
-	if code, _ := call("POST", "/api/settings/bricklink", `{"consumerKey":"a"}`); code != 400 {
-		t.Error("incomplete keys were accepted")
+	for _, x := range [][2]string{{`{"error":"Invalid key"}`, "did not accept"}, {`{"error":"Access Denied"}`, "catalog access"}, {`<html>`, "expected form"}} {
+		set(x[0], 200)
+		if code, m := call("POST", "/api/settings/brickowl", `{"key":"k"}`); code != 502 || !strings.Contains(m["error"].(string), x[1]) || app.settings.BrickOwlKey != "" {
+			t.Errorf("%s: %d %v", x[0], code, m)
+		}
 	}
-	meta = `{"meta":{"description":"INVALID KEY","message":"BAD_OAUTH_REQUEST","code":401}}`
-	if code, _ := call("POST", "/api/settings/bricklink", keys); code != 502 || app.settings.BrickLink.complete() {
-		t.Error("rejected keys were saved")
-	}
-	meta = ""
-	if code, m := call("POST", "/api/settings/bricklink", keys); code != 200 {
+	set("", 200)
+	if code, m := call("POST", "/api/settings/brickowl", `{"key":" k "}`); code != 200 {
 		t.Fatal(m)
 	}
 	var saved Settings
-	if readJSON(app.settingsPath(), &saved); saved.RebrickableKey != "keep" || saved.BrickLink.TokenSecret != "d" {
+	if readJSON(app.settingsPath(), &saved); saved.RebrickableKey != "keep" || saved.BrickOwlKey != "k" {
 		t.Errorf("settings: %+v", saved)
 	}
-	call("GET", "/api/value", "")
 	m := settled("/api/value")
-	if m["value"] != 20.5 || m["priced"] != 1.0 || len(m["none"].([]any)) != 2 || m["pending"] != 0.0 {
-		t.Errorf("two copies at 10.25, one not for sale, one unknown: %v", m)
-	}
-	n := calls
-	if settled("/api/value"); calls != n {
-		t.Error("fresh prices were asked for again")
-	}
-	if got := openPrices(app.cacheDir).list; len(got) != 3 {
-		t.Errorf("saved prices: %v", got)
-	}
-
-	// Old prices are never shown, and an error is reported instead of a low total.
-	app.prices.mu.Lock()
-	app.prices.list["100-1"] = Price{99, time.Now().Add(-priceMaxAge)}
-	app.prices.mu.Unlock()
-	meta = `{"meta":{"description":"TOKEN_IP_MISMATCHED: x","message":"BAD_OAUTH_REQUEST","code":401}}`
-	call("GET", "/api/value", "")
-	if m := settled("/api/value"); m["value"] != 0.0 || m["pending"] != 1.0 || !strings.Contains(m["error"].(string), "internet address") {
+	n := func(k string) int { return len(m[k].([]any)) }
+	// 2 × 10.25 in the US, 6 converted from pounds, 4 incomplete, and one Brick Owl does not have.
+	if !near(m["value"], 30.5) || m["us"] != 1.0 || n("world") != 1 || n("incomplete") != 1 || n("none") != 1 || m["pending"] != 0.0 || m["error"] != "" {
 		t.Errorf("%v", m)
 	}
-	meta = ""
-	call("GET", "/api/value?retry=1", "")
-	if m := settled("/api/value"); m["value"] != 20.5 || m["error"] != "" {
+	before := calls
+	if settled("/api/value"); calls != before {
+		t.Error("fresh prices were asked for again")
+	}
+	if p := openPrices(app.cacheDir); len(p.list) != 4 || p.items["200-1"].ID != "b200" {
+		t.Errorf("saved prices: %+v", p.list)
+	}
+
+	// An old price is replaced; an error is reported instead of a low total.
+	old := app.prices.list["100-1"]
+	old.At = time.Now().Add(-priceMaxAge)
+	app.prices.list["100-1"] = old
+	set(`{"error":"Too many"}`, 429)
+	if m := settled("/api/value"); !near(m["value"], 10) || m["pending"] != 1.0 || !strings.Contains(m["error"].(string), "limit") {
+		t.Errorf("%v", m)
+	}
+	set("", 200)
+	before = calls
+	if m := settled("/api/value?retry=1"); !near(m["value"], 30.5) || m["error"] != "" {
 		t.Errorf("after retry: %v", m)
+	}
+	if calls != before+1 {
+		t.Errorf("a known item needs one request, not %d", calls-before)
 	}
 }

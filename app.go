@@ -20,14 +20,14 @@ const (
 )
 
 type Settings struct {
-	RebrickableKey string        `json:"rebrickableKey"`
-	BrickLink      BrickLinkKeys `json:"brickLink"`
+	RebrickableKey string `json:"rebrickableKey"`
+	BrickOwlKey    string `json:"brickOwlKey"`
 }
 
 type App struct {
 	dataDir, cacheDir               string // user data; re-downloadable files
 	catalogURL, legoURL, rebrickURL string
-	brickLinkURL                    string
+	brickOwlURL, ratesURL           string
 	prices                          *Prices
 	openURL                         func(string) error
 
@@ -62,7 +62,7 @@ func newApp(dataDir, cacheDir string) (*App, error) {
 	}
 	a := &App{dataDir: dataDir, cacheDir: cacheDir, coll: coll, lib: lib,
 		catalogURL: defaultCatalogURL, legoURL: defaultLegoURL, rebrickURL: defaultRebrickURL,
-		brickLinkURL: defaultBrickLinkURL, prices: openPrices(cacheDir),
+		brickOwlURL: defaultBrickOwlURL, ratesURL: defaultRatesURL, prices: openPrices(cacheDir),
 		openURL: openExternal}
 	if err := readJSON(a.settingsPath(), &a.settings); err != nil && !errors.Is(err, os.ErrNotExist) {
 		a.settings = Settings{}

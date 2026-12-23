@@ -58,7 +58,7 @@ func (a *App) handler(host string) http.Handler {
 	mux.HandleFunc("GET /api/minifig", a.ready(a.hMinifig))
 	mux.HandleFunc("GET /api/settings", a.hSettings)
 	mux.HandleFunc("POST /api/settings", a.hSaveSettings)
-	mux.HandleFunc("POST /api/settings/bricklink", a.hSaveBrickLink)
+	mux.HandleFunc("POST /api/settings/brickowl", a.hSaveBrickOwl)
 	mux.HandleFunc("GET /api/value", a.ready(a.hValue))
 	mux.HandleFunc("POST /api/pdf", a.hSavePDF)
 	mux.HandleFunc("GET /pdf/{id}", a.servePDF(a.pdfDir()))
@@ -423,9 +423,8 @@ func (a *App) hSet(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned)
 		return
 	}
 	j := c.setJSON(num)
-	j["bl"] = c.brickLinkNumber(num)
-	if p, ok := a.prices.get(c.brickLinkNumber(num)); ok {
-		j["price"] = p.Low
+	if p, ok := a.prices.get(num); ok {
+		j["price"] = p
 	}
 	qty := 0
 	copies := []obj{}
@@ -618,7 +617,7 @@ func (a *App) hMinifig(w http.ResponseWriter, r *http.Request, c *Catalog, o *Ow
 func (a *App) hSettings(w http.ResponseWriter, r *http.Request) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	reply(w, obj{"hasKey": a.settings.RebrickableKey != "", "hasBrickLink": a.settings.BrickLink.complete(), "dataDir": a.dataDir, "cacheDir": a.cacheDir})
+	reply(w, obj{"hasKey": a.settings.RebrickableKey != "", "hasBrickOwl": a.settings.BrickOwlKey != "", "dataDir": a.dataDir, "cacheDir": a.cacheDir})
 }
 
 func (a *App) hSaveSettings(w http.ResponseWriter, r *http.Request) {

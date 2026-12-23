@@ -234,7 +234,8 @@ async function pageSets(isCurrent) {
   draw();
 }
 
-// The total of the lowest used US price of each set. Prices arrive in the background.
+// The total price of all sets as used. Prices arrive in the background.
+const PRICE_KINDS = { us: 'lowest in a US store', world: 'lowest from a store outside the US', incomplete: 'lowest for an incomplete copy' };
 async function showValue(isCurrent, retry) {
   const el = $('#value');
   for (;;) {
@@ -242,26 +243,29 @@ async function showValue(isCurrent, retry) {
     try { v = await api('/api/value' + (retry ? '?retry=1' : '')); } catch { return; }
     retry = false;
     if (!isCurrent()) return;
-    if (v.needsKeys) { el.innerHTML = '<a href="#/settings">Set up BrickLink prices</a> to see the total value'; return; }
-    const waiting = v.pending && !v.error;
-    const total = `<b class="num">≈ ${usd(v.value, 0)}</b>used value`;
-    el.innerHTML = waiting ? `Getting prices: ${num(v.done)} of ${num(v.total)}`
-      : `${v.priced || !v.error ? total : 'Value not available'}${v.pending ? ` <span class="bad">${plural(v.pending, 'set')} not checked</span> <button class="linkish" id="why">Why?</button>`
-        : v.none.length ? ` <button class="linkish" id="why">${plural(v.none.length, 'set')} without a price</button>` : ''}`;
-    el.title = 'Lowest price for a used copy from US stores on BrickLink right now, added up for every set you own';
-    if (!waiting) {
-      if ($('#why')) $('#why').onclick = () => {
-        openDialog(v.pending ? `<h2 style="margin-top:0">Some prices could not be checked</h2><p>${esc(v.error)}.</p>
-          <div class="actions"><button class="btn" data-close>Close</button><button class="btn primary" id="again">Try again</button></div>`
-          : `<h2 style="margin-top:0">Sets without a price</h2><p>No US store on BrickLink has a used copy for sale now, or BrickLink lists the set differently. They are not part of the total.</p>
-          ${v.none.map(s => `<a class="pick" href="${setHref(s.num)}">${image(s.img, 'mini')}<span class="grow"><strong>${esc(s.name)}</strong><br><span class="dim">${setNums(s)}</span></span></a>`).join('')}
-          <div class="actions"><button class="btn" data-close>Close</button></div>`);
-        if ($('#again', dialog)) $('#again', dialog).onclick = () => { dialog.close(); showValue(isCurrent, true); };
-      };
-      return;
+    if (v.needsKey) { el.innerHTML = '<a href="#/settings">Set up prices</a> to see the total value'; return; }
+    if (v.pending && !v.error) {
+      el.innerHTML = `Getting prices: ${num(v.done)} of ${num(v.total)}`;
+      await new Promise(r => setTimeout(r, 700));
+      if (!isCurrent()) return;
+      continue;
     }
-    await new Promise(r => setTimeout(r, 700));
-    if (!isCurrent()) return;
+    const priced = v.us + v.world.length + v.incomplete.length, missing = v.pending + v.none.length;
+    el.innerHTML = `${priced ? `<b class="num">≈ ${usd(v.value, 0)}</b>used value on <a href="https://www.brickowl.com/">Brick Owl</a>` : 'Value not available'}
+      <button class="linkish" id="why">${v.pending ? `<span class="bad">${plural(v.pending, 'set')} not checked</span>` : missing ? `${plural(missing, 'set')} without a price` : 'Details'}</button>`;
+    $('#why').onclick = () => {
+      const list = (title, text, sets) => sets.length ? `<h3 style="margin-top:18px">${title} (${num(sets.length)})</h3><p class="dim">${text}</p>
+        ${sets.map(s => `<a class="pick" href="${setHref(s.num)}">${image(s.img, 'mini')}<span class="grow"><strong>${esc(s.name)}</strong><br><span class="dim">${setNums(s)}</span></span>${s.price ? `<span class="num">${usd(s.price)}</span>` : ''}</a>`).join('')}` : '';
+      openDialog(`<h2 style="margin-top:0">How the value is worked out</h2>
+        <p>The lowest price for a complete used copy in US stores on <a href="https://www.brickowl.com/">Brick Owl</a>, added up for every copy you own. ${v.us ? `${plural(v.us, 'set has', 'sets have')} such a price.` : ''}</p>
+        ${v.pending ? `<p class="note bad" style="margin-top:12px">${plural(v.pending, 'set')} could not be checked: ${esc(v.error)}.</p>` : ''}
+        ${list('Not in the total', 'No used copy is for sale on Brick Owl now, or it does not list the set.', v.none)}
+        ${list('Priced from other countries', 'No complete used copy is for sale in the US. This is the lowest price from a store that ships there, in dollars.', v.world)}
+        ${list('Priced as incomplete', 'Only incomplete used copies are for sale, so the real value is probably higher.', v.incomplete)}
+        <div class="actions"><button class="btn" data-close>Close</button>${v.pending ? '<button class="btn primary" id="again">Try again</button>' : ''}</div>`);
+      if ($('#again', dialog)) $('#again', dialog).onclick = () => { dialog.close(); showValue(isCurrent, true); };
+    };
+    return;
   }
 }
 
@@ -353,7 +357,7 @@ async function pageSet(isCurrent, id) {
   main.innerHTML = `<div class="wrap"><a href="#/sets">All sets</a>
     <div class="hero">${image(s.img, 'shot', 400)}<div><span class="dim">${setNums(s)}</span><h1>${esc(s.name)}</h1>
       <dl class="facts"><dt>Released</dt><dd>${s.year}</dd><dt>Theme</dt><dd>${esc(s.theme)}</dd><dt>Pieces</dt><dd>${num(s.numParts)}</dd>
-      ${s.price !== undefined && s.bl ? `<dt>Lowest used</dt><dd>${s.price ? usd(s.price) : 'None for sale'} in the US, <a href="https://www.bricklink.com/v2/catalog/catalogitem.page?S=${enc(s.bl)}#T=P">${esc(s.bl)} on BrickLink</a></dd>` : ''}
+      ${s.price ? `<dt>Used price</dt><dd>${s.price.kind ? `${usd(s.price.low)}, ${PRICE_KINDS[s.price.kind]}` : 'None for sale'}${s.price.item ? ` on <a href="https://www.brickowl.com/boid/${enc(s.price.item)}">Brick Owl</a>` : ' on Brick Owl'}</dd>` : ''}
       ${s.subsets.length ? `<dt>Includes</dt><dd>${s.subsets.map(x => `<a href="${setHref(x.num)}">${esc(x.num)} ${esc(x.name)}</a>${x.qty > 1 ? ` ×${x.qty}` : ''}`).join('<br>')}</dd>` : ''}</dl>
       <div class="row" style="margin-top:18px">${s.qty ? `<span>Copies owned</span><span class="stepper"><button data-d="-1" aria-label="One fewer">−</button><span>${s.qty}</span><button data-d="1" aria-label="One more">+</button></span>
         <button class="btn danger" id="rm">Remove from my sets</button>` : '<button class="btn primary" id="own">Add to my sets</button>'}</div></div></div>
@@ -816,23 +820,21 @@ async function pageSettings(isCurrent) {
       <button class="btn primary" id="upd">Update catalogue</button></section>
     <section><h2>Fan-made alternate builds</h2><p>With a free Rebrickable API key, a set’s Instructions tab also lists fan designs that use only that set’s parts. Create the key in your <a href="https://rebrickable.com/api/">Rebrickable account</a>. It is stored on this PC and sent only to Rebrickable.</p>
       <form class="row" id="kf"><input id="key" type="password" aria-label="Rebrickable API key" autocomplete="off" placeholder="${s.hasKey ? 'A key is saved' : 'API key'}" class="grow"><button class="btn primary">Save key</button>${s.hasKey ? '<button type="button" class="btn danger" id="delkey">Remove key</button>' : ''}</form></section>
-    <section><h2>BrickLink prices</h2><p>With your own BrickLink API keys, the Sets page shows what your sets are worth: the lowest price for a used copy from US stores, added up. Register on <a href="https://www.bricklink.com/v2/api/register_consumer.page">BrickLink’s API page</a>, add an access token there, then copy the four values here.</p>
-      <p>A token works only from the internet address you register it for. If yours changes, prices stop until you add a new token. The values are stored on this PC in your data folder and sent only to BrickLink. They also give access to your BrickLink store, if you have one, so do not share that folder.</p>
-      <form id="bf" class="keys">${[['consumerKey', 'Consumer key'], ['consumerSecret', 'Consumer secret'], ['token', 'Token value'], ['tokenSecret', 'Token secret']].map(([k, l]) => `<label>${l}<input name="${k}" type="password" autocomplete="off" placeholder="${s.hasBrickLink ? 'Saved' : ''}"></label>`).join('')}
-      <div class="row"><button class="btn primary">Check and save</button>${s.hasBrickLink ? '<button type="button" class="btn danger" id="delbl">Remove keys</button>' : ''}</div></form></section>
+    <section><h2>Prices</h2><p>With a Brick Owl API key, the Sets page shows what your sets are worth used. Brick Owl is a LEGO marketplace. An ordinary account is enough: sign in, then create a key on its <a href="https://www.brickowl.com/user/api_keys">API keys page</a>. The key only needs to read the catalog. It is stored on this PC and sent only to Brick Owl.</p>
+      <form class="row" id="bf"><input id="owl" type="password" aria-label="Brick Owl API key" autocomplete="off" placeholder="${s.hasBrickOwl ? 'A key is saved' : 'API key'}" class="grow"><button class="btn primary">Check and save</button>${s.hasBrickOwl ? '<button type="button" class="btn danger" id="delowl">Remove key</button>' : ''}</form></section>
     <section><h2>Your data</h2><p>Your collection, minifigure library and attached PDFs are saved on this PC. To back them up or move them to another PC, copy this folder:</p><code>${esc(s.dataDir)}</code>
       <p style="margin-top:14px">Downloaded catalogue and instructions, safe to delete:</p><code>${esc(s.cacheDir)}</code></section>
-    <section><h2>About</h2><p style="margin-bottom:0">Set, part and minifigure data and images come from <a href="https://rebrickable.com/">Rebrickable</a>; instructions come from LEGO.com. Prices come from the BrickLink API; this app is not endorsed or certified by BrickLink. LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this app.</p></section></div>`;
+    <section><h2>About</h2><p style="margin-bottom:0">Set, part and minifigure data and images come from <a href="https://rebrickable.com/">Rebrickable</a>; instructions come from LEGO.com. Prices come from <a href="https://www.brickowl.com/">Brick Owl</a>, converted with the European Central Bank’s rates where needed. LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this app.</p></section></div>`;
   const save = async k => {
     try { await api('/api/settings', { rebrickableKey: k }); toast(k ? 'Key saved' : 'Key removed'); route(); } catch (e) { toast(e.message); }
   };
   $('#kf').onsubmit = e => { e.preventDefault(); const k = $('#key').value.trim(); if (k) save(k); };
-  const saveBL = async (keys, b) => {
+  const saveOwl = async (key, b) => {
     b.disabled = true;
-    try { await api('/api/settings/bricklink', keys); toast(keys.token ? 'BrickLink accepted the keys' : 'Keys removed'); route(); } catch (e) { b.disabled = false; toast(e.message); }
+    try { await api('/api/settings/brickowl', { key }); toast(key ? 'Brick Owl accepted the key' : 'Key removed'); route(); } catch (e) { b.disabled = false; toast(e.message); }
   };
-  $('#bf').onsubmit = e => { e.preventDefault(); saveBL(Object.fromEntries(new FormData(e.target)), $('.primary', e.target)); };
-  if ($('#delbl')) $('#delbl').onclick = e => saveBL({}, e.target);
+  $('#bf').onsubmit = e => { e.preventDefault(); const k = $('#owl').value.trim(); if (k) saveOwl(k, $('.primary', e.target)); };
+  if ($('#delowl')) $('#delowl').onclick = e => saveOwl('', e.target);
   if ($('#delkey')) $('#delkey').onclick = () => save('');
   $('#upd').onclick = async e => {
     const b = e.target;
