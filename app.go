@@ -20,12 +20,15 @@ const (
 )
 
 type Settings struct {
-	RebrickableKey string `json:"rebrickableKey"`
+	RebrickableKey string        `json:"rebrickableKey"`
+	BrickLink      BrickLinkKeys `json:"brickLink"`
 }
 
 type App struct {
 	dataDir, cacheDir               string // user data; re-downloadable files
 	catalogURL, legoURL, rebrickURL string
+	brickLinkURL                    string
+	prices                          *Prices
 	openURL                         func(string) error
 
 	mu       sync.RWMutex // guards the fields below
@@ -59,6 +62,7 @@ func newApp(dataDir, cacheDir string) (*App, error) {
 	}
 	a := &App{dataDir: dataDir, cacheDir: cacheDir, coll: coll, lib: lib,
 		catalogURL: defaultCatalogURL, legoURL: defaultLegoURL, rebrickURL: defaultRebrickURL,
+		brickLinkURL: defaultBrickLinkURL, prices: openPrices(cacheDir),
 		openURL: openExternal}
 	if err := readJSON(a.settingsPath(), &a.settings); err != nil && !errors.Is(err, os.ErrNotExist) {
 		a.settings = Settings{}

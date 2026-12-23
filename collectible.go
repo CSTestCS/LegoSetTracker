@@ -61,7 +61,7 @@ func colNumber(s string) string {
 // loadCollectibles fills packs (col03-12 -> 8803-12) and altNum (the reverse).
 // The series code alone (col03) lists the whole series, like a reused number.
 func (c *Catalog) loadCollectibles() {
-	c.packs, c.altNum = map[string]string{}, map[string]string{}
+	c.packs, c.altNum, c.series = map[string]string{}, map[string]string{}, map[string]bool{}
 	for _, num := range c.SetOrder {
 		s := c.Sets[num]
 		i := strings.LastIndexByte(num, '-')
@@ -78,6 +78,7 @@ func (c *Catalog) loadCollectibles() {
 			}
 			code = fmt.Sprintf("col%02d", atoi(m[1]))
 		}
+		c.series[base] = true
 		if n == "0" || reNotOnePack.MatchString(s.Name) {
 			continue
 		}

@@ -92,6 +92,7 @@ type Catalog struct {
 	variants   map[string][]string // "10497" -> ["10497-1"]
 	packs      map[string]string   // "col03-12" -> "8803-12"
 	altNum     map[string]string   // "8803-12" -> "col03-12"
+	series     map[string]bool     // LEGO numbers of minifigure series: "8803"
 	traits     map[string]figTraits
 	faceUses   map[string]int // face -> number of figures in the whole catalogue
 

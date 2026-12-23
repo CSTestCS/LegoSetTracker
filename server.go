@@ -58,6 +58,8 @@ func (a *App) handler(host string) http.Handler {
 	mux.HandleFunc("GET /api/minifig", a.ready(a.hMinifig))
 	mux.HandleFunc("GET /api/settings", a.hSettings)
 	mux.HandleFunc("POST /api/settings", a.hSaveSettings)
+	mux.HandleFunc("POST /api/settings/bricklink", a.hSaveBrickLink)
+	mux.HandleFunc("GET /api/value", a.ready(a.hValue))
 	mux.HandleFunc("POST /api/pdf", a.hSavePDF)
 	mux.HandleFunc("GET /pdf/{id}", a.servePDF(a.pdfDir()))
 	mux.HandleFunc("GET /api/set/pdfs", a.hAttached)
@@ -421,6 +423,10 @@ func (a *App) hSet(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned)
 		return
 	}
 	j := c.setJSON(num)
+	j["bl"] = c.brickLinkNumber(num)
+	if p, ok := a.prices.get(c.brickLinkNumber(num)); ok {
+		j["price"] = p.Low
+	}
 	qty := 0
 	copies := []obj{}
 	for _, s := range o.Sets {
@@ -612,7 +618,7 @@ func (a *App) hMinifig(w http.ResponseWriter, r *http.Request, c *Catalog, o *Ow
 func (a *App) hSettings(w http.ResponseWriter, r *http.Request) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	reply(w, obj{"hasKey": a.settings.RebrickableKey != "", "dataDir": a.dataDir, "cacheDir": a.cacheDir})
+	reply(w, obj{"hasKey": a.settings.RebrickableKey != "", "hasBrickLink": a.settings.BrickLink.complete(), "dataDir": a.dataDir, "cacheDir": a.cacheDir})
 }
 
 func (a *App) hSaveSettings(w http.ResponseWriter, r *http.Request) {
@@ -622,14 +628,10 @@ func (a *App) hSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &in) {
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s := Settings{RebrickableKey: strings.TrimSpace(in.Key)}
-	if err := writeJSON(a.settingsPath(), s); err != nil {
+	if err := a.saveSettings(func(s *Settings) { s.RebrickableKey = strings.TrimSpace(in.Key) }); err != nil {
 		fail(w, 500, "Settings could not be saved: "+err.Error())
 		return
 	}
-	a.settings = s
 	reply(w, obj{"ok": true})
 }
 

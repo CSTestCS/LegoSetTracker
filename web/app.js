@@ -6,6 +6,7 @@ const main = $('#main'), dialog = $('#dialog');
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const num = n => Number(n).toLocaleString('en-US');
+const usd = (n, digits = 2) => Number(n).toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits });
 const plural = (n, one, many = one + 's') => `${num(n)} ${n === 1 ? one : many}`;
 const enc = encodeURIComponent;
 
@@ -200,7 +201,7 @@ async function pageSets(isCurrent) {
     ${d.sets.length ? `<div class="stats"><span><b class="num">${num(d.copies)}</b>${d.copies === 1 ? 'set' : 'sets'}</span>
       <span><b class="num">${num(d.pieces)}</b>pieces${d.spares ? ` + ${num(d.spares)} spares` : ''}</span>
       <span><b class="num">${num(d.uniqueParts)}</b>different parts</span>
-      <span><b class="num">${num(d.minifigs)}</b>minifigures</span></div>
+      <span><b class="num">${num(d.minifigs)}</b>minifigures</span><span id="value" aria-live="polite"></span></div>
     <div class="row" style="margin-bottom:16px"><input id="sf" type="search" placeholder="Filter my sets" aria-label="Filter my sets" value="${esc(state.setFilter)}">
       <label class="row" style="gap:8px">Sort by <select id="ss">
         ${[['added', 'Recently added'], ['num', 'Set number'], ['name', 'Name'], ['year', 'Newest release'], ['theme', 'Theme'], ['pieces', 'Most pieces']].map(([v, l]) => `<option value="${v}"${state.setSort === v ? ' selected' : ''}>${l}</option>`).join('')}
@@ -211,6 +212,7 @@ async function pageSets(isCurrent) {
   </div>`;
   setupAdd();
   if (!d.sets.length) return $('#setno').focus();
+  showValue(isCurrent);
 
   const draw = () => {
     const q = state.setFilter.toLowerCase();
@@ -230,6 +232,37 @@ async function pageSets(isCurrent) {
   $('#st').onchange = e => { state.setStatus = e.target.value; draw(); };
   $('#ss').onchange = e => { state.setSort = e.target.value; draw(); };
   draw();
+}
+
+// The total of the lowest used US price of each set. Prices arrive in the background.
+async function showValue(isCurrent, retry) {
+  const el = $('#value');
+  for (;;) {
+    let v;
+    try { v = await api('/api/value' + (retry ? '?retry=1' : '')); } catch { return; }
+    retry = false;
+    if (!isCurrent()) return;
+    if (v.needsKeys) { el.innerHTML = '<a href="#/settings">Set up BrickLink prices</a> to see the total value'; return; }
+    const waiting = v.pending && !v.error;
+    const total = `<b class="num">≈ ${usd(v.value, 0)}</b>used value`;
+    el.innerHTML = waiting ? `Getting prices: ${num(v.done)} of ${num(v.total)}`
+      : `${v.priced || !v.error ? total : 'Value not available'}${v.pending ? ` <span class="bad">${plural(v.pending, 'set')} not checked</span> <button class="linkish" id="why">Why?</button>`
+        : v.none.length ? ` <button class="linkish" id="why">${plural(v.none.length, 'set')} without a price</button>` : ''}`;
+    el.title = 'Lowest price for a used copy from US stores on BrickLink right now, added up for every set you own';
+    if (!waiting) {
+      if ($('#why')) $('#why').onclick = () => {
+        openDialog(v.pending ? `<h2 style="margin-top:0">Some prices could not be checked</h2><p>${esc(v.error)}.</p>
+          <div class="actions"><button class="btn" data-close>Close</button><button class="btn primary" id="again">Try again</button></div>`
+          : `<h2 style="margin-top:0">Sets without a price</h2><p>No US store on BrickLink has a used copy for sale now, or BrickLink lists the set differently. They are not part of the total.</p>
+          ${v.none.map(s => `<a class="pick" href="${setHref(s.num)}">${image(s.img, 'mini')}<span class="grow"><strong>${esc(s.name)}</strong><br><span class="dim">${setNums(s)}</span></span></a>`).join('')}
+          <div class="actions"><button class="btn" data-close>Close</button></div>`);
+        if ($('#again', dialog)) $('#again', dialog).onclick = () => { dialog.close(); showValue(isCurrent, true); };
+      };
+      return;
+    }
+    await new Promise(r => setTimeout(r, 700));
+    if (!isCurrent()) return;
+  }
 }
 
 // Collectible minifigure packs also have the number collectors use: 8803-12 is col03-12.
@@ -320,6 +353,7 @@ async function pageSet(isCurrent, id) {
   main.innerHTML = `<div class="wrap"><a href="#/sets">All sets</a>
     <div class="hero">${image(s.img, 'shot', 400)}<div><span class="dim">${setNums(s)}</span><h1>${esc(s.name)}</h1>
       <dl class="facts"><dt>Released</dt><dd>${s.year}</dd><dt>Theme</dt><dd>${esc(s.theme)}</dd><dt>Pieces</dt><dd>${num(s.numParts)}</dd>
+      ${s.price !== undefined && s.bl ? `<dt>Lowest used</dt><dd>${s.price ? usd(s.price) : 'None for sale'} in the US, <a href="https://www.bricklink.com/v2/catalog/catalogitem.page?S=${enc(s.bl)}#T=P">${esc(s.bl)} on BrickLink</a></dd>` : ''}
       ${s.subsets.length ? `<dt>Includes</dt><dd>${s.subsets.map(x => `<a href="${setHref(x.num)}">${esc(x.num)} ${esc(x.name)}</a>${x.qty > 1 ? ` ×${x.qty}` : ''}`).join('<br>')}</dd>` : ''}</dl>
       <div class="row" style="margin-top:18px">${s.qty ? `<span>Copies owned</span><span class="stepper"><button data-d="-1" aria-label="One fewer">−</button><span>${s.qty}</span><button data-d="1" aria-label="One more">+</button></span>
         <button class="btn danger" id="rm">Remove from my sets</button>` : '<button class="btn primary" id="own">Add to my sets</button>'}</div></div></div>
@@ -782,13 +816,23 @@ async function pageSettings(isCurrent) {
       <button class="btn primary" id="upd">Update catalogue</button></section>
     <section><h2>Fan-made alternate builds</h2><p>With a free Rebrickable API key, a set’s Instructions tab also lists fan designs that use only that set’s parts. Create the key in your <a href="https://rebrickable.com/api/">Rebrickable account</a>. It is stored on this PC and sent only to Rebrickable.</p>
       <form class="row" id="kf"><input id="key" type="password" aria-label="Rebrickable API key" autocomplete="off" placeholder="${s.hasKey ? 'A key is saved' : 'API key'}" class="grow"><button class="btn primary">Save key</button>${s.hasKey ? '<button type="button" class="btn danger" id="delkey">Remove key</button>' : ''}</form></section>
+    <section><h2>BrickLink prices</h2><p>With your own BrickLink API keys, the Sets page shows what your sets are worth: the lowest price for a used copy from US stores, added up. Register on <a href="https://www.bricklink.com/v2/api/register_consumer.page">BrickLink’s API page</a>, add an access token there, then copy the four values here.</p>
+      <p>A token works only from the internet address you register it for. If yours changes, prices stop until you add a new token. The values are stored on this PC in your data folder and sent only to BrickLink. They also give access to your BrickLink store, if you have one, so do not share that folder.</p>
+      <form id="bf" class="keys">${[['consumerKey', 'Consumer key'], ['consumerSecret', 'Consumer secret'], ['token', 'Token value'], ['tokenSecret', 'Token secret']].map(([k, l]) => `<label>${l}<input name="${k}" type="password" autocomplete="off" placeholder="${s.hasBrickLink ? 'Saved' : ''}"></label>`).join('')}
+      <div class="row"><button class="btn primary">Check and save</button>${s.hasBrickLink ? '<button type="button" class="btn danger" id="delbl">Remove keys</button>' : ''}</div></form></section>
     <section><h2>Your data</h2><p>Your collection, minifigure library and attached PDFs are saved on this PC. To back them up or move them to another PC, copy this folder:</p><code>${esc(s.dataDir)}</code>
       <p style="margin-top:14px">Downloaded catalogue and instructions, safe to delete:</p><code>${esc(s.cacheDir)}</code></section>
-    <section><h2>About</h2><p style="margin-bottom:0">Set, part and minifigure data and images come from <a href="https://rebrickable.com/">Rebrickable</a>; instructions come from LEGO.com. LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this app.</p></section></div>`;
+    <section><h2>About</h2><p style="margin-bottom:0">Set, part and minifigure data and images come from <a href="https://rebrickable.com/">Rebrickable</a>; instructions come from LEGO.com. Prices come from the BrickLink API; this app is not endorsed or certified by BrickLink. LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this app.</p></section></div>`;
   const save = async k => {
     try { await api('/api/settings', { rebrickableKey: k }); toast(k ? 'Key saved' : 'Key removed'); route(); } catch (e) { toast(e.message); }
   };
   $('#kf').onsubmit = e => { e.preventDefault(); const k = $('#key').value.trim(); if (k) save(k); };
+  const saveBL = async (keys, b) => {
+    b.disabled = true;
+    try { await api('/api/settings/bricklink', keys); toast(keys.token ? 'BrickLink accepted the keys' : 'Keys removed'); route(); } catch (e) { b.disabled = false; toast(e.message); }
+  };
+  $('#bf').onsubmit = e => { e.preventDefault(); saveBL(Object.fromEntries(new FormData(e.target)), $('.primary', e.target)); };
+  if ($('#delbl')) $('#delbl').onclick = e => saveBL({}, e.target);
   if ($('#delkey')) $('#delkey').onclick = () => save('');
   $('#upd').onclick = async e => {
     const b = e.target;
