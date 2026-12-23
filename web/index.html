@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Lego Set Tracker</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/sets"><img src="icon.svg" alt="">Set Tracker</a>
+  <nav>
+    <a href="#/sets" data-tab="sets">Sets</a>
+    <a href="#/parts" data-tab="parts">Parts</a>
+    <a href="#/minifigs" data-tab="minifigs">Minifigures</a>
+    <a href="#/settings" data-tab="settings">Settings</a>
+  </nav>
+</header>
+<main id="main" tabindex="-1"></main>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

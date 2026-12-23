@@ -1,0 +1,632 @@
+'use strict';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const main = $('#main'), dialog = $('#dialog');
+
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const num = n => Number(n).toLocaleString('en-US');
+const plural = (n, one, many = one + 's') => `${num(n)} ${n === 1 ? one : many}`;
+const enc = encodeURIComponent;
+
+async function api(path, data) {
+  let r;
+  try {
+    r = await fetch(path, data === undefined ? {} : {
+      method: 'POST', headers: { 'X-App': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+  } catch { throw new Error('The application is no longer running. Please restart it.'); }
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || 'Something went wrong.');
+  return body;
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), 5000);
+}
+
+// Rebrickable serves resized copies of its images; other hosts are used as is.
+const thumb = (u, size = 250) =>
+  u.startsWith('https://cdn.rebrickable.com/media/') && !u.includes('/thumbs/')
+    ? u.replace('/media/', '/media/thumbs/') + `/${size}x${size}p.${u.split('.').pop()}` : u;
+
+const image = (u, cls, size) => u
+  ? `<img class="${cls}" loading="lazy" alt="" src="${esc(thumb(u, size))}" data-full="${esc(u)}">`
+  : `<div class="${cls} noimg">No image</div>`;
+
+document.addEventListener('error', e => {
+  const i = e.target;
+  if (i.tagName !== 'IMG' || !i.dataset.full) return;
+  if (i.src !== i.dataset.full) { i.src = i.dataset.full; return; }
+  const d = document.createElement('div');
+  d.className = i.className + ' noimg';
+  d.textContent = 'No image';
+  i.replaceWith(d);
+}, true);
+
+const swatch = c => `<span class="sw${c.trans ? ' t' : ''}" style="background:#${esc(c.rgb)}"></span>`;
+const setHref = n => `#/set/${enc(n)}`;
+
+// External links open in the user's own browser, never inside the app window.
+document.addEventListener('click', e => {
+  const a = e.target.closest('a[href^="https:"]');
+  if (a) {
+    e.preventDefault();
+    api('/api/open', { url: a.href }).catch(err => toast(err.message));
+    return;
+  }
+  if (e.target.closest('a[href^="#"]')) { if (dialog.open) dialog.close(); return; }
+  const p = e.target.closest('[data-part]');
+  if (p && !e.target.closest('summary, .chip')) return showPart(p.dataset.part, p.dataset.color);
+  const f = e.target.closest('[data-fig]');
+  if (f && !e.target.closest('.chip')) return showFig(f.dataset.fig);
+});
+
+/* ---------- Dialogs ---------- */
+
+function openDialog(html) {
+  dialog.innerHTML = `<div class="dlg">${html}</div>`;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+dialog.addEventListener('click', e => {
+  if (e.target === dialog || e.target.closest('[data-close]')) dialog.close();
+});
+
+function confirmBox(title, text, action) {
+  return new Promise(done => {
+    openDialog(`<h2 style="margin-top:0">${esc(title)}</h2><p>${esc(text)}</p>
+      <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn danger" id="yes">${esc(action)}</button></div>`);
+    let ok = false;
+    $('#yes').onclick = () => { ok = true; dialog.close(); };
+    dialog.addEventListener('close', () => done(ok), { once: true });
+  });
+}
+
+const inSets = list => list.length ? `<table><thead><tr><th>Your set</th><th>Theme</th><th class="r">Quantity</th></tr></thead><tbody>
+  ${list.map(s => `<tr><td><a href="${setHref(s.num)}">${esc(s.num)}</a> ${esc(s.name)}</td><td class="dim">${esc(s.theme)}</td>
+    <td class="r num">${num(s.n)}${s.spare ? ` <span class="dim">+${num(s.spare)} spare</span>` : ''}</td></tr>`).join('')}</tbody></table>`
+  : '<p class="dim">None of your sets contain it.</p>';
+
+async function showPart(part, color) {
+  let p;
+  try { p = await api(`/api/part?part=${enc(part)}&color=${enc(color)}`); } catch (e) { return toast(e.message); }
+  openDialog(`<div class="row" style="align-items:flex-start;gap:22px;flex-wrap:nowrap">${image(p.img, 'shot', 400)}
+    <div class="grow"><h1>${esc(p.name)}</h1>
+      <dl class="facts">
+        <dt>Color</dt><dd>${swatch(p.color)}${esc(p.color.name)}</dd>
+        <dt>Part number</dt><dd>${esc(p.part)}</dd>
+        ${p.elements?.length ? `<dt>Element IDs</dt><dd>${esc(p.elements.slice(0, 8).join(', '))}</dd>` : ''}
+        <dt>Category</dt><dd>${esc(p.category)}</dd>
+        ${p.size ? `<dt>Size</dt><dd>${esc(p.size)}${/mm|long/.test(p.size) ? '' : ' studs'}</dd>` : ''}
+        <dt>You own</dt><dd>${plural(p.qty, 'piece')}${p.spare ? ` + ${plural(p.spare, 'spare')}` : ''}${p.fig ? ` <span class="dim">(${num(p.fig)} in minifigures)</span>` : ''}</dd>
+        <dt>Rarity</dt><dd>In ${plural(p.sets, 'LEGO set')} in this color, ${num(p.moldSets)} in any color</dd>
+      </dl></div><button class="btn" data-close aria-label="Close">Close</button></div>
+    <h2>Your sets with this part</h2>${inSets(p.in)}
+    ${p.others.length ? `<h2>Other colors</h2><div class="chips scroll" style="max-width:none">${p.others.map(o =>
+      `<button class="chip${o.qty ? '' : ' soft'}" data-other="${o.color.id}">${swatch(o.color)}${esc(o.color.name)}${o.qty ? `: own ${num(o.qty)}` : ''}</button>`).join('')}</div>` : ''}
+    <p style="margin-top:18px"><a href="https://rebrickable.com/parts/${enc(p.part)}/">View on Rebrickable</a></p>`);
+  $$('[data-other]', dialog).forEach(b => b.onclick = () => showPart(part, b.dataset.other));
+}
+
+async function showFig(id) {
+  let f;
+  try { f = await api('/api/minifig?num=' + enc(id)); } catch (e) { return toast(e.message); }
+  openDialog(`<div class="row" style="align-items:flex-start;gap:22px;flex-wrap:nowrap">${image(f.img, 'shot', 400)}
+    <div class="grow"><h1>${esc(f.name)}</h1>
+      <dl class="facts"><dt>Number</dt><dd>${esc(f.num)}</dd><dt>You own</dt><dd>${num(f.qty)}</dd>
+      <dt>Rarity</dt><dd>In ${plural(f.sets, 'LEGO set')}</dd></dl></div>
+      <button class="btn" data-close>Close</button></div>
+    <h2>Your sets with this minifigure</h2>${inSets(f.in)}
+    <h2>Parts</h2>${partTable(f.parts, { shared: false })}`);
+}
+
+/* ---------- Shared part table (set page, minifigures) ---------- */
+
+let setNames = {};
+const setChip = (n, qty, soft) => `<a class="chip${soft ? ' soft' : ''}" href="${setHref(n)}" title="${esc(setNames[n] || '')}">${esc(n)}${qty ? ` <span class="dim">×${num(qty)}</span>` : ''}</a>`;
+
+function chipList(items, render) {
+  const LIMIT = 6;
+  const h = items.map(render);
+  return h.length <= LIMIT ? h.join('')
+    : h.slice(0, LIMIT).join('') + `<button class="chip" data-more="${esc(h.slice(LIMIT).join(''))}">+${h.length - LIMIT} more</button>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-more]');
+  if (b) { e.stopPropagation(); b.outerHTML = b.dataset.more; }
+}, true);
+
+const sharing = p => {
+  const same = p.shared.length ? `<div class="chips">${chipList(p.shared, ([n, q]) => setChip(n, q))}</div>` : '';
+  const seen = new Set(p.shared.map(x => x[0]));
+  const rest = p.otherColors.filter(n => !seen.has(n));
+  const other = rest.length ? `<div class="chips" style="margin-top:4px"><span class="dim">Other colors:</span>${chipList(rest, n => setChip(n, 0, true))}</div>` : '';
+  return same || other ? same + other : '<span class="dim">Only this set</span>';
+};
+
+const partCells = p => `<td style="width:72px">${image(p.img, 'pic')}</td>
+  <td><button class="pname">${esc(p.name)}</button><div class="dim">${esc(p.part)}</div></td>
+  <td style="white-space:nowrap">${swatch(p.color)}${esc(p.color.name)}</td>`;
+
+const partRowHTML = (p, shared) => `<tr class="go" data-part="${esc(p.part)}" data-color="${p.color.id}">${partCells(p)}
+  <td class="r num">${num(p.qty)}${p.spare ? `<div class="dim">+${num(p.spare)} spare</div>` : ''}</td>${shared ? `<td>${sharing(p)}</td>` : ''}</tr>`;
+
+function partTable(parts, { shared = true, group = '' } = {}) {
+  let last = null;
+  const key = p => group === 'color' ? p.color.name : p.category;
+  const rows = parts.map(p => {
+    let h = '';
+    if (group && key(p) !== last) {
+      last = key(p);
+      const n = parts.filter(x => key(x) === last).reduce((a, x) => a + x.qty, 0);
+      h = `<tr class="ghead"><td colspan="5">${group === 'color' ? swatch(p.color) : ''}${esc(last)} <span class="dim">${plural(n, 'piece')}</span></td></tr>`;
+    }
+    return h + partRowHTML(p, shared);
+  }).join('');
+  return `<table><thead><tr><th></th><th>Part</th><th>Color</th><th class="r">Quantity</th>${shared ? '<th>Also in your sets</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/* ---------- Sets ---------- */
+
+const state = { setSort: 'added', setFilter: '', pdf: false };
+
+async function pageSets(isCurrent) {
+  const d = await api('/api/collection');
+  if (!isCurrent()) return;
+  main.innerHTML = `<div class="wrap">
+    <div class="row"><h1 class="grow">My sets</h1>
+      <form class="add" id="add" autocomplete="off">
+        <input id="setno" placeholder="Set number, e.g. 10497" aria-label="Set number or name">
+        <button class="btn primary">Add set</button><div class="suggest" hidden></div></form></div>
+    ${d.sets.length ? `<div class="stats"><span><b class="num">${num(d.copies)}</b>${d.copies === 1 ? 'set' : 'sets'}</span>
+      <span><b class="num">${num(d.pieces)}</b>pieces${d.spares ? ` + ${num(d.spares)} spares` : ''}</span>
+      <span><b class="num">${num(d.uniqueParts)}</b>different parts</span>
+      <span><b class="num">${num(d.minifigs)}</b>minifigures</span></div>
+    <div class="row" style="margin-bottom:16px"><input id="sf" type="search" placeholder="Filter my sets" aria-label="Filter my sets" value="${esc(state.setFilter)}">
+      <label class="row" style="gap:8px">Sort by <select id="ss">
+        ${[['added', 'Recently added'], ['num', 'Set number'], ['name', 'Name'], ['year', 'Newest release'], ['theme', 'Theme'], ['pieces', 'Most pieces']].map(([v, l]) => `<option value="${v}"${state.setSort === v ? ' selected' : ''}>${l}</option>`).join('')}
+      </select></label><span class="grow"></span><a class="btn" href="/export/sets.csv" download>Export CSV</a></div>
+    <div class="grid" id="grid"></div>`
+    : `<div class="empty"><h2>Add your first set</h2><p>Type the number printed on the box or instructions. You can paste several numbers at once.</p></div>`}
+  </div>`;
+  setupAdd();
+  if (!d.sets.length) return $('#setno').focus();
+
+  const draw = () => {
+    const q = state.setFilter.toLowerCase();
+    const cmp = {
+      added: (a, b) => b.i - a.i, num: (a, b) => a.num.localeCompare(b.num, 'en', { numeric: true }),
+      name: (a, b) => a.name.localeCompare(b.name), year: (a, b) => b.year - a.year,
+      theme: (a, b) => a.theme.localeCompare(b.theme) || a.name.localeCompare(b.name), pieces: (a, b) => b.pieces - a.pieces,
+    }[state.setSort];
+    const list = d.sets.map((s, i) => ({ ...s, i })).filter(s => `${s.num} ${s.name} ${s.theme} ${s.year}`.toLowerCase().includes(q)).sort(cmp);
+    $('#grid').innerHTML = list.map(s => `<a class="card" href="${setHref(s.num)}">${image(s.img, 'shot', 400)}
+      <span class="body"><strong>${esc(s.name)}</strong><span class="dim">${esc(s.num)}${s.year ? ` · ${s.year}` : ''}</span>
+      <span class="dim">${esc(s.theme)}</span><span class="row" style="margin-top:auto;padding-top:6px;gap:8px"><span class="num">${plural(s.pieces, 'piece')}</span>
+      ${s.qty > 1 ? `<span class="badge">×${s.qty}</span>` : ''}</span></span></a>`).join('')
+      || '<p class="dim">None of your sets match that filter.</p>';
+  };
+  $('#sf').oninput = e => { state.setFilter = e.target.value; draw(); };
+  $('#ss').onchange = e => { state.setSort = e.target.value; draw(); };
+  draw();
+}
+
+const pickRow = s => `<button type="button" class="pick" data-num="${esc(s.num)}">${image(s.img, 'mini')}
+  <span class="grow"><strong>${esc(s.name)}</strong><br><span class="dim">${esc(s.num)} · ${s.year} · ${plural(s.numParts, 'piece')}</span></span></button>`;
+
+function setupAdd() {
+  const form = $('#add'), input = $('#setno'), box = $('.suggest', form);
+  let timer, seq = 0, sel = -1;
+  const hide = () => { seq++; clearTimeout(timer); box.hidden = true; sel = -1; };
+  const add = async text => {
+    if (!text.trim()) return input.focus();
+    hide();
+    let r;
+    try { r = await api('/api/sets', { input: text }); } catch (e) { return toast(e.message); }
+    if (r.added.length) {
+      toast(r.added.length === 1 ? `Added ${r.added[0].num} ${r.added[0].name}` : `Added ${r.added.length} sets`);
+      await route();
+    }
+    if (r.notFound.length && !r.ambiguous.length && $('#setno')) $('#setno').value = r.notFound.join(' ');
+    if (r.ambiguous.length) return choose(r);
+    if (r.notFound.length) toast(`${r.added.length ? `Added ${plural(r.added.length, 'set')}. ` : ''}No set found for: ${r.notFound.join(', ')}`);
+    $('#setno')?.focus();
+  };
+  form.onsubmit = e => { e.preventDefault(); add(sel >= 0 ? $$('.pick', box)[sel].dataset.num : input.value); };
+  input.oninput = () => {
+    hide();
+    const q = input.value.trim();
+    if (q.length < 2 || /[,;]/.test(q)) return;
+    const mine = seq;
+    timer = setTimeout(async () => {
+      const list = await api('/api/suggest?q=' + enc(q)).catch(() => []);
+      if (mine !== seq || !list.length) return;
+      box.innerHTML = list.map(pickRow).join('');
+      box.hidden = false;
+    }, 150);
+  };
+  input.onkeydown = e => {
+    const rows = $$('.pick', box);
+    if (e.key === 'Escape') hide();
+    if (box.hidden || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+    e.preventDefault();
+    sel = Math.max(-1, Math.min(rows.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1)));
+    rows.forEach((r, i) => r.classList.toggle('on', i === sel));
+  };
+  box.onmousedown = e => e.preventDefault(); // keep focus in the field
+  box.onclick = e => { const b = e.target.closest('.pick'); if (b) add(b.dataset.num); };
+  input.onblur = () => setTimeout(() => { if (!form.contains(document.activeElement)) hide(); }, 100);
+}
+
+function choose(r) {
+  openDialog(`<h2 style="margin-top:0">Which set do you have?</h2>
+    ${r.notFound.length ? `<p class="note bad" style="margin-bottom:12px">No set found for: ${esc(r.notFound.join(', '))}</p>` : ''}
+    ${r.ambiguous.map(a => `<div class="choice"><p style="margin:14px 0 6px">LEGO used the number <strong>${esc(a.input)}</strong> more than once:</p>${a.options.map(pickRow).join('')}</div>`).join('')}
+    <div class="actions"><button class="btn" data-close>Skip</button></div>`);
+  $$('.pick', dialog).forEach(b => b.onclick = async () => {
+    try {
+      const x = await api('/api/sets', { input: b.dataset.num });
+      toast(`Added ${x.added[0].num} ${x.added[0].name}`);
+    } catch (e) { return toast(e.message); }
+    b.closest('.choice').remove();
+    if (!$('.choice', dialog)) dialog.close();
+    route();
+  });
+}
+
+/* ---------- One set ---------- */
+
+const setView = { num: '', tab: 'parts', q: '', group: 'category' };
+
+async function pageSet(isCurrent, id) {
+  const s = await api('/api/set?num=' + enc(id));
+  if (!isCurrent()) return;
+  setNames = s.names;
+  if (setView.num !== id) Object.assign(setView, { num: id, tab: 'parts', q: '' });
+  const pieces = s.parts.reduce((a, p) => a + p.qty, 0), figs = s.figs.reduce((a, f) => a + f.qty, 0);
+  const tabs = [['parts', `Parts (${num(pieces)})`], ['figs', `Minifigures (${num(figs)})`], ['inst', 'Instructions']];
+  main.innerHTML = `<div class="wrap"><a href="#/sets">All sets</a>
+    <div class="hero">${image(s.img, 'shot', 400)}<div><span class="dim">${esc(s.num)}</span><h1>${esc(s.name)}</h1>
+      <dl class="facts"><dt>Released</dt><dd>${s.year}</dd><dt>Theme</dt><dd>${esc(s.theme)}</dd><dt>Pieces</dt><dd>${num(s.numParts)}</dd>
+      ${s.subsets.length ? `<dt>Includes</dt><dd>${s.subsets.map(x => `<a href="${setHref(x.num)}">${esc(x.num)} ${esc(x.name)}</a>${x.qty > 1 ? ` ×${x.qty}` : ''}`).join('<br>')}</dd>` : ''}</dl>
+      <div class="row" style="margin-top:18px">${s.qty ? `<span>Copies owned</span><span class="stepper"><button data-d="-1" aria-label="One fewer">−</button><span>${s.qty}</span><button data-d="1" aria-label="One more">+</button></span>
+        <button class="btn danger" id="rm">Remove from my sets</button>` : '<button class="btn primary" id="own">Add to my sets</button>'}</div></div></div>
+    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-t="${k}">${l}</button>`).join('')}</div>
+    <div id="tab" role="tabpanel"></div></div>`;
+
+  const setQty = async q => {
+    if (q < 1 && !await confirmBox(`Remove ${s.name}?`, 'Its parts and minifigures will no longer be counted in your collection.', 'Remove set')) return;
+    try { await api('/api/sets/quantity', { num: id, qty: q }); } catch (e) { return toast(e.message); }
+    if (q < 1) { toast(`Removed ${s.num} ${s.name}`); location.hash = '#/sets'; } else {
+      const top = main.scrollTop; await route(); main.scrollTop = top;
+    }
+  };
+  $$('.stepper button').forEach(b => b.onclick = () => setQty(s.qty + Number(b.dataset.d)));
+  if ($('#rm')) $('#rm').onclick = () => setQty(0);
+  if ($('#own')) $('#own').onclick = async () => {
+    try { await api('/api/sets', { input: id }); } catch (e) { return toast(e.message); }
+    toast(`Added ${s.num} ${s.name}`); route();
+  };
+
+  const show = t => {
+    setView.tab = t;
+    $$('[data-t]').forEach(b => b.setAttribute('aria-selected', b.dataset.t === t));
+    ({ parts: tabParts, figs: tabFigs, inst: tabInstructions })[t]($('#tab'), s);
+  };
+  $$('[data-t]').forEach(b => b.onclick = () => show(b.dataset.t));
+  show(setView.tab);
+}
+
+function tabParts(el, s) {
+  if (!s.parts.length) { el.innerHTML = '<p class="empty">The catalogue has no part list for this set.</p>'; return; }
+  el.innerHTML = `<div class="row" style="margin-bottom:12px"><input type="search" id="pf" placeholder="Filter by name, number or color" aria-label="Filter parts" style="width:300px" value="${esc(setView.q)}">
+    <label class="row" style="gap:8px">Group by <select id="pg"><option value="category">Category</option><option value="color">Color</option><option value="">Nothing</option></select></label>
+    <label class="row" style="gap:6px"><input type="checkbox" id="only"> Shared with my other sets</label><span class="dim" id="cnt"></span></div><div id="pt"></div>`;
+  $('#pg').value = setView.group;
+  const draw = () => {
+    const words = setView.q.toLowerCase().split(/\s+/).filter(Boolean);
+    let list = s.parts.filter(p => {
+      const h = `${p.name} ${p.part} ${p.color.name} ${p.category}`.toLowerCase();
+      return words.every(w => h.includes(w)) && (!$('#only').checked || p.shared.length);
+    });
+    const g = setView.group;
+    if (g) list = list.sort((a, b) => (g === 'color' ? a.color.name.localeCompare(b.color.name) : a.category.localeCompare(b.category)) || a.name.localeCompare(b.name, 'en', { numeric: true }));
+    $('#cnt').textContent = plural(list.length, 'different part');
+    $('#pt').innerHTML = list.length ? partTable(list, { group: g }) : '<p class="empty">No parts match.</p>';
+  };
+  $('#pf').oninput = e => { setView.q = e.target.value; draw(); };
+  $('#pg').onchange = e => { setView.group = e.target.value; draw(); };
+  $('#only').onchange = draw;
+  draw();
+}
+
+function tabFigs(el, s) {
+  el.innerHTML = s.figs.length ? s.figs.map(f => `<details class="fig"><summary>${image(f.img, 'pic')}
+    <span class="grow"><strong>${esc(f.name)}</strong>${f.qty > 1 ? ` <span class="badge">×${f.qty}</span>` : ''}<br><span class="dim">${esc(f.num)} · ${plural(f.numParts, 'part')} · in ${plural(f.sets, 'LEGO set')}</span></span>
+    <span>${f.shared.length ? `<span class="dim">Also in your sets</span><span class="chips">${chipList(f.shared, ([n, q]) => setChip(n, q))}</span>` : '<span class="dim">Only this set</span>'}</span></summary>
+    ${partTable(f.parts)}</details>`).join('')
+    : '<div class="empty"><h2>No minifigures</h2><p>This set does not include any.</p></div>';
+}
+
+const bookCard = b => `<button class="card" data-pdf="${esc(b.url)}" data-title="${esc(b.title)}">${image(b.img, 'shot')}
+  <span class="body"><strong>${esc(b.title)}</strong><span class="dim">${b.saved ? 'Saved for offline use' : 'PDF from LEGO.com'}</span></span></button>`;
+
+async function tabInstructions(el, s) {
+  const base = s.num.replace(/-\d+$/, '');
+  el.innerHTML = `<h2>Building instructions</h2><div id="offi"><p class="dim" style="margin:10px 0 26px">Looking on LEGO.com…</p></div>
+    <h2>Alternate builds</h2><div id="alts"><p class="dim" style="margin:10px 0">Looking for alternate builds…</p></div>`;
+  const offi = $('#offi', el), alts = $('#alts', el);
+  const link = (u, t) => `<a class="btn" href="${u}">${t}</a>`;
+  const community = `${link(`https://rebrickable.com/sets/${enc(s.num)}/#alt_builds`, 'Alternate builds on Rebrickable')}`;
+  const archive = [
+    link(`https://www.lego.com/en-us/service/building-instructions/${enc(base)}`, 'LEGO.com'),
+    link(`https://lego.brickinstructions.com/lego_instructions/set/${enc(base)}/`, 'Brickinstructions'),
+    link(`https://letsbuilditagain.com/instructions/${enc(base)}`, 'Let’s Build It Again'),
+    link(`https://rebrickable.com/sets/${enc(s.num)}/`, 'Rebrickable')].join('');
+
+  const [ins, fan] = await Promise.all([
+    api('/api/set/instructions?num=' + enc(s.num)).catch(e => ({ error: e.message, booklets: [] })),
+    api('/api/set/alternates?num=' + enc(s.num)).catch(e => ({ error: e.message, builds: [] })),
+  ]);
+  if (!offi.isConnected) return;
+  const kind = k => ins.booklets.filter(b => b.kind === k);
+  const mains = [...kind('main'), ...kind('info')], alt = kind('alt');
+  const threeIn1 = /3-in-1/.test(s.theme);
+
+  offi.innerHTML = (ins.warning ? `<p class="note" style="margin-top:10px">Showing the saved list: ${esc(ins.warning)}.</p>` : '') + (mains.length
+    ? `<div class="books">${mains.map(bookCard).join('')}</div>`
+    : `<div class="note${ins.error ? ' bad' : ''}" style="margin:10px 0 26px"><p>${ins.error ? `The booklets could not be loaded: ${esc(ins.error)}.` : 'LEGO.com has no instructions for this set, which is common for older sets. These sites may have a scan:'}</p>
+       <div class="row" style="margin-top:10px">${ins.error ? '<button class="btn primary" id="again">Try again</button>' : ''}${archive}</div></div>`);
+  if ($('#again', el)) $('#again', el).onclick = () => tabInstructions(el, s);
+
+  alts.innerHTML = `${threeIn1 ? '<p class="note" style="margin:10px 0">This is a 3-in-1 set. The booklets above cover all three official models.</p>' : ''}
+    ${alt.length ? `<p class="dim" style="margin-top:8px">Official alternates from LEGO</p><div class="books">${alt.map(bookCard).join('')}</div>` : ''}
+    ${fan.builds.length ? `<p class="dim">Fan designs using only this set’s parts</p><div class="books">${fan.builds.map(b => `<a class="card" href="${esc(/^https:/.test(b.moc_url) ? b.moc_url : 'https://rebrickable.com/')}">${image(b.moc_img_url, 'shot')}
+      <span class="body"><strong>${esc(b.name)}</strong><span class="dim">by ${esc(b.designer_name)}</span><span class="dim">${plural(b.num_parts, 'piece')}</span></span></a>`).join('')}</div>` : ''}
+    ${fan.error ? `<p class="note bad" style="margin:10px 0">Fan designs could not be loaded: ${esc(fan.error)}.</p>` : ''}
+    ${!alt.length && !fan.builds.length && !fan.error && !fan.needsKey ? '<p class="dim" style="margin:10px 0">No alternate builds found.</p>' : ''}
+    <div class="row" style="margin-top:10px">${community}${fan.needsKey ? '<span class="dim">To list fan designs here, add a free Rebrickable key in <a href="#/settings">Settings</a>.</span>' : ''}</div>`;
+
+  $$('[data-pdf]', el).forEach(b => b.onclick = async () => {
+    const tag = $('.dim', b), old = tag.textContent;
+    b.disabled = true;
+    tag.textContent = 'Downloading…';
+    try {
+      const { path } = await api('/api/pdf', { url: b.dataset.pdf });
+      if (!b.isConnected) return;
+      const keep = [...el.childNodes];
+      el.replaceChildren();
+      el.insertAdjacentHTML('beforeend', `<div class="row"><button class="btn" id="back">Back to booklets</button><h2 class="grow">${esc(b.dataset.title)}</h2>
+        <a class="btn" href="${esc(b.dataset.pdf)}">Open in browser</a></div><iframe class="viewer" title="Building instructions" src="${path}"></iframe>`);
+      $('#back').onclick = () => el.replaceChildren(...keep);
+      el.scrollIntoView();
+      tag.textContent = 'Saved for offline use';
+    } catch (e) { tag.textContent = old; toast(e.message); }
+    b.disabled = false;
+  });
+}
+
+/* ---------- Parts ---------- */
+
+const blank = () => ({ scope: 'mine', q: '', colors: new Set(), cats: new Set(), rarity: '', owned: '', printed: '', trans: '', fig: '',
+  minW: '', maxW: '', minL: '', maxL: '', minH: '', maxH: '' });
+let pf = blank();
+const order = { sort: 'name', desc: false };
+
+function partParams(offset) {
+  const p = new URLSearchParams({ sort: order.sort, desc: order.desc ? 1 : 0, offset });
+  const [r0, r1] = pf.rarity.split('-'), [o0, o1] = pf.owned.split('-');
+  const all = { scope: pf.scope === 'all' ? 'all' : '', q: pf.q, colors: [...pf.colors].join(), cats: [...pf.cats].join(),
+    minSets: r0, maxSets: r1, minOwned: o0, maxOwned: o1, printed: pf.printed, trans: pf.trans, fig: pf.fig,
+    minW: pf.minW, maxW: pf.maxW, minL: pf.minL, maxL: pf.maxL, minH: pf.minH, maxH: pf.maxH };
+  for (const [k, v] of Object.entries(all)) if (v) p.set(k, v);
+  return p;
+}
+
+const options = (list, cur) => list.map(([v, l]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${l}</option>`).join('');
+
+async function pageParts(isCurrent) {
+  const COLS = [['name', 'Part'], ['color', 'Color'], ['category', 'Category'], ['size', 'Size'], ['qty', 'Owned'], ['owned', 'My sets'], ['rarity', 'LEGO sets']], TIP = { qty: 'Pieces you own', owned: 'How many of your sets contain it', rarity: 'How many of all LEGO sets ever made contain it' };
+  main.innerHTML = `<div class="wrap split"><aside class="filters">
+    <div class="row"><h2 class="grow">Filters</h2><button class="link" id="clear">Clear all</button></div>
+    <fieldset><legend>Size in studs</legend>
+      ${[['W', 'Width'], ['L', 'Length'], ['H', 'Height']].map(([k, l]) => `<div class="range"><span>${l}</span><input data-f="min${k}" placeholder="min" aria-label="Minimum ${l}"><input data-f="max${k}" placeholder="max" aria-label="Maximum ${l}"></div>`).join('')}
+      <span class="dim">Height is in bricks; a plate is 1/3.</span></fieldset>
+    <label><span class="lbl">Rarity across all LEGO sets</span><select data-f="rarity">${options([['', 'Any'], ['1-1', 'Only in 1 set'], ['1-5', '5 sets or fewer'], ['1-25', '25 sets or fewer'], ['26-200', '26 to 200 sets'], ['201-', 'More than 200 sets']], pf.rarity)}</select></label>
+    <label><span class="lbl">Found in my sets</span><select data-f="owned">${options([['', 'Any'], ['1-1', 'In only 1 of my sets'], ['2-', 'In 2 or more'], ['5-', 'In 5 or more']], pf.owned)}</select></label>
+    <fieldset><legend>Color</legend><div class="opts" id="fc"></div></fieldset>
+    <fieldset><legend>Category</legend><div class="opts" id="fk"></div></fieldset>
+    <label><span class="lbl">Printed</span><select data-f="printed">${options([['', 'Any'], ['yes', 'Printed only'], ['no', 'Plain only']], pf.printed)}</select></label>
+    <label><span class="lbl">Transparency</span><select data-f="trans">${options([['', 'Any'], ['yes', 'Transparent only'], ['no', 'Solid only']], pf.trans)}</select></label>
+    <label><span class="lbl">Minifigure parts</span><select data-f="fig">${options([['', 'Include'], ['no', 'Hide'], ['yes', 'Only these']], pf.fig)}</select></label>
+    </aside><section>
+    <div class="row"><h1>Parts</h1><span class="seg"><button data-scope="mine">My parts</button><button data-scope="all">All LEGO parts</button></span>
+      <input class="search" type="search" id="q" placeholder="Name, number, color or size: red brick 2x4" aria-label="Search parts" value="${esc(pf.q)}"></div>
+    <div class="row" style="margin:12px 0"><span id="count" class="dim grow" role="status"></span>
+      <label class="row" style="gap:8px">Sort by <select id="sort">${options([['name:0', 'Name'], ['color:0', 'Color'], ['category:0', 'Category'], ['size:0', 'Smallest first'], ['size:1', 'Largest first'], ['qty:1', 'Most owned'], ['qty:0', 'Fewest owned'], ['rarity:0', 'Rarest first'], ['rarity:1', 'Most common first'], ['owned:1', 'In most of my sets'], ['owned:0', 'In fewest of my sets'], ['num:0', 'Part number']], '')}</select></label>
+      <a class="btn" id="csv" download>Export CSV</a></div>
+    <table class="parts-list"><thead><tr><th></th>${COLS.map(([k, l]) => `<th data-s="${k}" class="${TIP[k] ? 'r' : ''}" title="${TIP[k] || ''}"><button>${l}</button></th>`).join('')}</tr></thead><tbody id="rows"></tbody></table>
+    <div id="more" class="empty" style="padding:20px"></div></section></div>`;
+
+  let seq = 0, loaded = 0, total = 0, busy = false;
+  const row = p => `<tr class="go" data-part="${esc(p.part)}" data-color="${p.color.id}">${partCells(p)}<td class="dim">${esc(p.category)}</td>
+    <td style="white-space:nowrap">${esc(p.size)}</td><td class="r num">${num(p.qty)}${p.spare ? `<div class="dim">+${num(p.spare)} spare</div>` : ''}</td>
+    <td class="r num">${num(p.owned)}</td><td class="r num">${num(p.sets)}</td></tr>`;
+  const facet = (el, list, chosen, sw) => {
+    const top = el.scrollTop;
+    el.innerHTML = list.map(c => `<label><input type="checkbox" value="${c.id}"${chosen.has(c.id) ? ' checked' : ''}>${sw ? swatch(c) : ''}<span>${esc(c.name)}</span><span class="n num">${num(c.n)}</span></label>`).join('') || '<span class="dim">None</span>';
+    el.scrollTop = top;
+  };
+
+  const load = async more => {
+    if (more && (busy || loaded >= total)) return;
+    const mine = ++seq;
+    busy = true;
+    let d;
+    try { d = await api('/api/parts?' + partParams(more ? loaded : 0)); } catch (e) {
+      if (mine === seq) { busy = false; toast(e.message); }
+      return;
+    }
+    if (mine !== seq || !isCurrent()) return;
+    busy = false;
+    total = d.total;
+    if (!more) {
+      loaded = 0;
+      $('#rows').innerHTML = '';
+      // A chosen filter stays visible even when nothing matches it any more.
+      const keep = (list, old, chosen) => list.concat((old || []).filter(x => chosen.has(x.id) && !list.some(y => y.id === x.id)).map(x => ({ ...x, n: 0 })));
+      load.colors = keep(d.colors, load.colors, pf.colors);
+      load.cats = keep(d.cats, load.cats, pf.cats);
+      facet($('#fc'), load.colors, pf.colors, true);
+      facet($('#fk'), load.cats, pf.cats, false);
+      $('#count').textContent = `${plural(d.total, 'part')}${pf.scope === 'mine' ? `, ${plural(d.pieces, 'piece')}` : ''}`;
+      $('#csv').href = '/export/parts.csv?' + partParams(0);
+      const cur = `${order.sort}:${order.desc ? 1 : 0}`;
+      $('#sort').value = cur;
+      $$('th[data-s]').forEach(t => {
+        if (t.dataset.s === order.sort) t.setAttribute('aria-sort', order.desc ? 'descending' : 'ascending'); else t.removeAttribute('aria-sort');
+        const b = $('button', t);
+        b.textContent = b.textContent.replace(/ [▲▼]$/, '') + (t.dataset.s === order.sort ? (order.desc ? ' ▼' : ' ▲') : '');
+      });
+    }
+    $('#rows').insertAdjacentHTML('beforeend', d.rows.map(row).join(''));
+    loaded += d.rows.length;
+    $('#more').innerHTML = total === 0
+      ? (pf.scope === 'mine' && !hasFilters() ? '<h2>No parts yet</h2><p><a href="#/sets">Add a set</a> and its parts appear here.</p>' : '<h2>No parts match</h2><p>Try removing a filter or a search word.</p>')
+      : loaded < total ? 'Loading more…' : '';
+    fill();
+  };
+  const hasFilters = () => { const b = blank(); return Object.keys(b).some(k => k !== 'scope' && (pf[k] instanceof Set ? pf[k].size : pf[k])); };
+  const fill = () => { if (main.scrollTop + main.clientHeight > main.scrollHeight - 900) load(true); };
+  const scopes = () => $$('[data-scope]').forEach(b => b.setAttribute('aria-pressed', b.dataset.scope === pf.scope));
+  let t;
+  const soon = () => { clearTimeout(t); t = setTimeout(() => load(false), 200); };
+
+  main.onscroll = fill;
+  $$('[data-f]').forEach(i => { i.value = pf[i.dataset.f]; i.oninput = () => { pf[i.dataset.f] = i.value; soon(); }; });
+  $('#q').oninput = e => { pf.q = e.target.value; soon(); };
+  $$('[data-scope]').forEach(b => b.onclick = () => { pf.scope = b.dataset.scope; scopes(); load(false); });
+  for (const [id, set] of [['#fc', 'colors'], ['#fk', 'cats']]) $(id).onchange = e => {
+    const v = Number(e.target.value);
+    if (e.target.checked) pf[set].add(v); else pf[set].delete(v);
+    load(false);
+  };
+  $('#sort').onchange = e => { const [k, d] = e.target.value.split(':'); order.sort = k; order.desc = d === '1'; load(false); };
+  $$('th[data-s] button').forEach(b => b.onclick = () => {
+    const k = b.parentElement.dataset.s;
+    if (order.sort === k) order.desc = !order.desc; else { order.sort = k; order.desc = k === 'qty' || k === 'owned'; }
+    // Not every column direction has an entry in the menu; it then shows none.
+    load(false);
+  });
+  $('#clear').onclick = () => { const s = pf.scope; pf = blank(); pf.scope = s; pageParts(isCurrent); };
+  scopes();
+  await load(false);
+}
+
+/* ---------- Minifigures ---------- */
+
+async function pageMinifigs(isCurrent) {
+  const all = await api('/api/minifigs');
+  if (!isCurrent()) return;
+  main.innerHTML = `<div class="wrap"><div class="row" style="margin-bottom:18px"><h1>Minifigures</h1><span class="dim grow" id="fn"></span>
+    ${all.length ? `<input type="search" id="fq" placeholder="Filter by name, set or theme" aria-label="Filter minifigures" style="width:260px">
+    <label class="row" style="gap:8px">Sort by <select id="fs">${options([['name', 'Name'], ['rare', 'Rarest first'], ['qty', 'Most owned'], ['set', 'Set number']], 'name')}</select></label>` : ''}</div>
+    <div class="grid" id="figs"></div></div>`;
+  if (!all.length) { $('#figs').outerHTML = '<div class="empty"><h2>No minifigures yet</h2><p><a href="#/sets">Add a set</a> and its minifigures appear here.</p></div>'; return; }
+  const draw = () => {
+    const words = $('#fq').value.toLowerCase().split(/\s+/).filter(Boolean);
+    const cmp = { name: (a, b) => a.name.localeCompare(b.name), rare: (a, b) => a.sets - b.sets, qty: (a, b) => b.qty - a.qty,
+      set: (a, b) => a.in[0].num.localeCompare(b.in[0].num, 'en', { numeric: true }) }[$('#fs').value];
+    const list = all.filter(f => { const h = `${f.name} ${f.num} ${f.in.map(s => `${s.num} ${s.name} ${s.theme || ''}`).join(' ')}`.toLowerCase(); return words.every(w => h.includes(w)); }).sort(cmp);
+    $('#fn').textContent = `${plural(list.length, 'different figure')}, ${num(list.reduce((a, f) => a + f.qty, 0))} in total`;
+    $('#figs').innerHTML = list.map(f => `<button class="card" data-fig="${esc(f.num)}">${image(f.img, 'shot')}<span class="body"><strong>${esc(f.name)}</strong>
+      <span class="dim">${esc(f.in.map(s => s.num).join(', '))}</span><span class="row" style="margin-top:auto;padding-top:6px;gap:8px"><span class="dim">In ${plural(f.sets, 'LEGO set')}</span>${f.qty > 1 ? `<span class="badge">×${f.qty}</span>` : ''}</span></span></button>`).join('') || '<p class="dim">No minifigures match.</p>';
+  };
+  $('#fq').oninput = draw;
+  $('#fs').onchange = draw;
+  draw();
+}
+
+/* ---------- Settings ---------- */
+
+async function pageSettings(isCurrent) {
+  const [st, s] = await Promise.all([api('/api/status'), api('/api/settings')]);
+  if (!isCurrent()) return;
+  main.innerHTML = `<div class="wrap settings"><h1>Settings</h1>
+    <section><h2>Parts catalogue</h2><p>Dated ${esc(st.date)}, with ${num(st.sets)} sets, ${num(st.parts)} parts and ${num(st.minifigs)} minifigures. Update it when a new set is not found. The download is about 20 MB.</p>
+      <button class="btn primary" id="upd">Update catalogue</button></section>
+    <section><h2>Fan-made alternate builds</h2><p>With a free Rebrickable API key, a set’s Instructions tab also lists fan designs that use only that set’s parts. Create the key in your <a href="https://rebrickable.com/api/">Rebrickable account</a>. It is stored on this PC and sent only to Rebrickable.</p>
+      <form class="row" id="kf"><input id="key" type="password" aria-label="Rebrickable API key" autocomplete="off" placeholder="${s.hasKey ? 'A key is saved' : 'API key'}" class="grow"><button class="btn primary">Save key</button>${s.hasKey ? '<button type="button" class="btn danger" id="delkey">Remove key</button>' : ''}</form></section>
+    <section><h2>Your data</h2><p>Your collection is saved on this PC. To back it up or move it to another PC, copy the file <code>collection.json</code> from this folder:</p><code>${esc(s.dataDir)}</code>
+      <p style="margin-top:14px">Downloaded catalogue and instructions, safe to delete:</p><code>${esc(s.cacheDir)}</code></section>
+    <section><h2>About</h2><p style="margin-bottom:0">Set, part and minifigure data and images come from <a href="https://rebrickable.com/">Rebrickable</a>; instructions come from LEGO.com. LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this app.</p></section></div>`;
+  const save = async k => {
+    try { await api('/api/settings', { rebrickableKey: k }); toast(k ? 'Key saved' : 'Key removed'); route(); } catch (e) { toast(e.message); }
+  };
+  $('#kf').onsubmit = e => { e.preventDefault(); const k = $('#key').value.trim(); if (k) save(k); };
+  if ($('#delkey')) $('#delkey').onclick = () => save('');
+  $('#upd').onclick = async e => {
+    const b = e.target;
+    b.disabled = true;
+    try {
+      await api('/api/catalog/update', {});
+      for (;;) {
+        const x = await api('/api/status');
+        if (!x.busy) { toast(x.error || 'Catalogue updated'); break; }
+        b.textContent = x.downloading && x.total ? `Downloading ${Math.floor(100 * x.done / x.total)}%` : 'Updating…';
+        await new Promise(r => setTimeout(r, 400));
+      }
+    } catch (err) { toast(err.message); }
+    if (isCurrent()) route();
+  };
+}
+
+/* ---------- Startup and routing ---------- */
+
+let nav = 0;
+async function route() {
+  const mine = ++nav, isCurrent = () => mine === nav;
+  const [page, arg] = location.hash.replace(/^#\//, '').split('/');
+  const pages = { sets: pageSets, set: pageSet, parts: pageParts, minifigs: pageMinifigs, settings: pageSettings };
+  const key = pages[page] ? page : 'sets';
+  $$('nav a').forEach(a => {
+    const on = a.dataset.tab === (key === 'set' ? 'sets' : key);
+    a.classList.toggle('on', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  main.onscroll = null;
+  try { await pages[key](isCurrent, arg && decodeURIComponent(arg)); } catch (e) {
+    if (isCurrent()) main.innerHTML = `<div class="empty"><h2>This page could not be shown</h2><p>${esc(e.message)}</p><p style="margin-top:14px"><a class="btn" href="#/sets">Back to my sets</a></p></div>`;
+  }
+}
+
+async function boot() {
+  $('.top nav').hidden = true;
+  for (let first = true; ; first = false) {
+    let s;
+    try { s = await api('/api/status'); } catch (e) { s = { error: e.message }; }
+    if (s.ready) break;
+    if (s.error && !s.busy) {
+      main.innerHTML = `<div class="setup"><img src="icon.svg" alt=""><h1>The parts catalogue is missing</h1><p>${esc(s.error)}</p><p style="margin-top:18px"><button class="btn primary" id="retry">Try again</button></p></div>`;
+      await new Promise(r => { $('#retry').onclick = r; });
+      await api('/api/catalog/update', {}).catch(() => {});
+      first = true;
+    }
+    const pct = s.downloading && s.total ? s.done / s.total : null;
+    if (first || !$('progress')) main.innerHTML = '<div class="setup"><img src="icon.svg" alt=""><h1 id="st"></h1><progress max="1"></progress><p class="dim" id="sd"></p></div>';
+    $('#st').textContent = s.downloading ? 'Downloading the parts catalogue' : 'Opening your collection';
+    $('#sd').textContent = s.downloading ? `${(s.done / 1e6).toFixed(1)} MB of ${(s.total / 1e6).toFixed(1)} MB. This happens only once.` : '';
+    if (pct === null) $('progress').removeAttribute('value'); else $('progress').value = pct;
+    await new Promise(r => setTimeout(r, 200));
+  }
+  $('.top nav').hidden = false;
+  addEventListener('hashchange', () => { main.scrollTop = 0; route(); });
+  route();
+}
+boot();
