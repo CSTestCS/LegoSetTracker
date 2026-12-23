@@ -45,6 +45,10 @@ func (a *App) handler(host string) http.Handler {
 	mux.HandleFunc("GET /api/suggest", a.ready(a.hSuggest))
 	mux.HandleFunc("POST /api/sets", a.ready(a.hAddSets))
 	mux.HandleFunc("POST /api/sets/quantity", a.ready(a.hQuantity))
+	mux.HandleFunc("POST /api/sets/remove-copy", a.ready(a.hRemoveCopy))
+	mux.HandleFunc("POST /api/sets/status", a.ready(a.hStatusSet))
+	mux.HandleFunc("POST /api/sets/found", a.ready(a.hFound))
+	mux.HandleFunc("POST /api/sets/reset", a.ready(a.hReset))
 	mux.HandleFunc("GET /api/set", a.ready(a.hSet))
 	mux.HandleFunc("GET /api/set/instructions", a.hInstructions)
 	mux.HandleFunc("GET /api/set/alternates", a.hAlternates)
@@ -143,6 +147,7 @@ func (a *App) hCollection(w http.ResponseWriter, r *http.Request, c *Catalog, o 
 	for i, s := range o.Sets {
 		j := c.setJSON(s.Num)
 		j["qty"], j["added"], j["pieces"], j["figs"] = s.Qty, s.Added, o.pieces[i].N, o.figs[i]
+		j["copies"] = c.copiesJSON(s, false)
 		list = append(list, j)
 		copies += s.Qty
 		pieces += o.pieces[i].N * s.Qty
@@ -257,11 +262,95 @@ func (a *App) hQuantity(w http.ResponseWriter, r *http.Request, c *Catalog, o *O
 	reply(w, obj{"ok": true})
 }
 
+// copiesJSON describes each copy's status and, while incomplete, its progress.
+func (c *Catalog) copiesJSON(s OwnedSet, detail bool) []obj {
+	out := []obj{}
+	var need map[string]int
+	for _, cp := range s.Copies {
+		j := obj{"status": cp.Status}
+		if detail || cp.Status == statusIncomplete {
+			if need == nil {
+				need = c.required(s.Num)
+			}
+			j["have"], j["need"] = foundCount(cp.Found, need)
+		}
+		if detail {
+			f := cp.Found
+			if f == nil {
+				f = map[string]int{}
+			}
+			j["found"] = f
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+type copyRequest struct {
+	Num    string         `json:"num"`
+	Copy   int            `json:"copy"`
+	Status string         `json:"status"`
+	Items  map[string]int `json:"items"`
+}
+
+// changeCopy runs an edit that affects a copy's state but not what is owned, so
+// the part totals do not have to be rebuilt. It answers with the new state.
+func (a *App) changeCopy(w http.ResponseWriter, c *Catalog, num string, fn func() (CopyState, error)) {
+	a.mu.Lock()
+	st, err := fn()
+	if err == nil {
+		o := *a.owned
+		o.Sets = a.coll.Sets
+		a.owned = &o
+	}
+	a.mu.Unlock()
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	reply(w, c.copiesJSON(OwnedSet{Num: num, Copies: []CopyState{st}}, true)[0])
+}
+
+func (a *App) hStatusSet(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned) {
+	var in copyRequest
+	if body(w, r, &in) {
+		a.changeCopy(w, c, in.Num, func() (CopyState, error) { return a.coll.setStatus(in.Num, in.Copy, in.Status) })
+	}
+}
+
+func (a *App) hFound(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned) {
+	var in copyRequest
+	if body(w, r, &in) {
+		need := c.required(in.Num)
+		a.changeCopy(w, c, in.Num, func() (CopyState, error) { return a.coll.markFound(in.Num, in.Copy, in.Items, need) })
+	}
+}
+
+func (a *App) hReset(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned) {
+	var in copyRequest
+	if body(w, r, &in) {
+		a.changeCopy(w, c, in.Num, func() (CopyState, error) { return a.coll.resetFound(in.Num, in.Copy) })
+	}
+}
+
+func (a *App) hRemoveCopy(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned) {
+	var in copyRequest
+	if !body(w, r, &in) {
+		return
+	}
+	if err := a.mutate(func() error { return a.coll.removeCopy(in.Num, in.Copy) }); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	reply(w, obj{"ok": true})
+}
+
 // sharedPart is a part row plus the other owned sets that contain it, both in
 // the same colour and as the same mold in other colours.
 func (c *Catalog) sharedPart(o *Owned, ci int32, q Qty, self string) obj {
 	j := c.partJSON(ci)
 	j["qty"], j["spare"] = q.N, q.Spare
+	j["key"], j["need"] = c.pieceKey(ci, ""), q.N
 	j["shared"] = o.uses(o.Combos[ci], self)
 	other := map[int]bool{}
 	for _, x := range c.partCombos[c.Combos[ci].Part] {
@@ -317,9 +406,10 @@ func (a *App) hSet(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned)
 	}
 	j := c.setJSON(num)
 	qty := 0
+	copies := []obj{}
 	for _, s := range o.Sets {
 		if s.Num == num {
-			qty = s.Qty
+			qty, copies = s.Qty, c.copiesJSON(s, true)
 		}
 	}
 	ct := c.contents(num)
@@ -328,7 +418,11 @@ func (a *App) hSet(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned)
 		fj := c.figJSON(o, f)
 		fj["qty"] = n
 		fj["shared"] = o.uses(o.Figs[f], num)
-		fj["parts"] = c.sharedParts(o, c.figParts(f), num)
+		parts := c.sharedParts(o, c.figParts(f), num)
+		for _, p := range parts { // checked separately from the set's loose pieces
+			p["key"], p["need"] = f+"|"+p["key"].(string), p["need"].(int)*n
+		}
+		fj["parts"] = parts
 		figs = append(figs, fj)
 	}
 	sort.Slice(figs, func(i, k int) bool { return figs[i]["num"].(string) < figs[k]["num"].(string) })
@@ -345,6 +439,7 @@ func (a *App) hSet(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned)
 		}
 	}
 	j["qty"], j["parts"], j["figs"], j["subsets"], j["names"] = qty, c.sharedParts(o, ct.Loose, num), figs, subs, names
+	j["copies"] = copies
 	reply(w, j)
 }
 
@@ -604,13 +699,17 @@ func csvOut(w http.ResponseWriter, name string, rows [][]string) {
 }
 
 func (a *App) hExportSets(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned) {
-	rows := [][]string{{"Set number", "Name", "Year", "Theme", "Pieces", "Quantity"}}
+	rows := [][]string{{"Set number", "Name", "Year", "Theme", "Pieces", "Quantity", "Status"}}
 	for _, s := range o.Sets {
 		x := c.Sets[s.Num]
 		if x == nil {
 			x = &Set{Num: s.Num}
 		}
-		rows = append(rows, []string{s.Num, x.Name, strconv.Itoa(x.Year), c.themeName(x.Theme), strconv.Itoa(x.NumParts), strconv.Itoa(s.Qty)})
+		st := []string{}
+		for _, cp := range s.Copies {
+			st = append(st, statusLabel(cp.Status))
+		}
+		rows = append(rows, []string{s.Num, x.Name, strconv.Itoa(x.Year), c.themeName(x.Theme), strconv.Itoa(x.NumParts), strconv.Itoa(s.Qty), strings.Join(st, ", ")})
 	}
 	csvOut(w, "my-sets.csv", rows)
 }

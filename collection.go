@@ -13,6 +13,8 @@ type OwnedSet struct {
 	Num   string `json:"setNum"`
 	Qty   int    `json:"quantity"`
 	Added string `json:"added"`
+	// Copies holds one state per owned copy, so len(Copies) == Qty.
+	Copies []CopyState `json:"copies"`
 }
 
 // Collection is the user's own data. It is the only file that cannot be
@@ -60,10 +62,12 @@ func openCollection(dir string) (*Collection, error) {
 	c := &Collection{Version: 1, path: path}
 	err := readJSON(path, c)
 	if err == nil {
+		normalize(c.Sets)
 		return c, nil
 	}
 	b := &Collection{Version: 1, path: path}
 	bakErr := readJSON(path+".bak", b)
+	normalize(b.Sets)
 	if errors.Is(err, os.ErrNotExist) {
 		if bakErr == nil {
 			return b, nil
@@ -81,6 +85,7 @@ func openCollection(dir string) (*Collection, error) {
 
 // commit saves sets and only then makes them current.
 func (c *Collection) commit(sets []OwnedSet) error {
+	normalize(sets)
 	next := Collection{Version: 1, Sets: sets}
 	if old, err := os.ReadFile(c.path); err == nil && json.Valid(old) {
 		if err := os.WriteFile(c.path+".bak", old, 0o644); err != nil {
@@ -103,7 +108,14 @@ func (c *Collection) index(num string) int {
 	return -1
 }
 
-func (c *Collection) clone() []OwnedSet { return append([]OwnedSet(nil), c.Sets...) }
+// clone copies the sets and their states; published slices are never modified.
+func (c *Collection) clone() []OwnedSet {
+	sets := append([]OwnedSet(nil), c.Sets...)
+	for i := range sets {
+		sets[i].Copies = append([]CopyState(nil), sets[i].Copies...)
+	}
+	return sets
+}
 
 func (c *Collection) add(nums []string) error {
 	sets := c.clone()
@@ -112,7 +124,7 @@ func (c *Collection) add(nums []string) error {
 		if i := tmp.index(n); i >= 0 {
 			tmp.Sets[i].Qty++
 		} else {
-			tmp.Sets = append(tmp.Sets, OwnedSet{n, 1, time.Now().Format(time.RFC3339)})
+			tmp.Sets = append(tmp.Sets, OwnedSet{Num: n, Qty: 1, Added: time.Now().Format(time.RFC3339)})
 		}
 	}
 	return c.commit(tmp.Sets)

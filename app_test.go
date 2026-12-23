@@ -141,7 +141,7 @@ func TestResolve(t *testing.T) {
 
 func TestQueryParts(t *testing.T) {
 	c := fixtureCatalog(t)
-	o := buildOwned(c, []OwnedSet{{"100-1", 2, ""}, {"200-1", 1, ""}})
+	o := buildOwned(c, []OwnedSet{{Num: "100-1", Qty: 2}, {Num: "200-1", Qty: 1}})
 	names := func(q string) string {
 		v, _ := url.ParseQuery(q)
 		rows, _, _ := queryParts(c, o, v)
@@ -327,5 +327,61 @@ func TestFirstRunAndHTTP(t *testing.T) {
 	}
 	if _, err := loadCatalog(app.catalogDir()); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestProgress(t *testing.T) {
+	c := fixtureCatalog(t)
+	dir := t.TempDir()
+	// A collection saved by the first release has no statuses.
+	os.WriteFile(filepath.Join(dir, "collection.json"), []byte(`{"version":1,"sets":[{"setNum":"100-1","quantity":2,"added":""}]}`), 0o644)
+	col, err := openCollection(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cp := col.Sets[0].Copies; len(cp) != 2 || cp[0].Status != statusUnknown {
+		t.Fatalf("%+v", cp)
+	}
+	need := c.required("100-1") // 10 red bricks, 2 plates, 1 head; spares excluded
+	if _, n := foundCount(nil, need); n != 13 || need["fig-1|head|0"] != 1 {
+		t.Fatalf("%v", need)
+	}
+	if _, err := col.markFound("100-1", 0, map[string]int{"3001|4": 1}, need); err == nil {
+		t.Error("only incomplete sets can be marked")
+	}
+	col.setStatus("100-1", 0, statusIncomplete)
+	before := col.Sets
+	st, err := col.markFound("100-1", 0, map[string]int{"3001|4": 99, "3020|0": 2}, need)
+	if err != nil || st.Status != statusIncomplete || st.Found["3001|4"] != 10 {
+		t.Fatalf("%v %+v", err, st)
+	}
+	if len(before[0].Copies[0].Found) != 0 {
+		t.Error("a published snapshot was modified")
+	}
+	if _, err := col.markFound("100-1", 0, map[string]int{"nope|1": 1}, need); err == nil {
+		t.Error("foreign piece accepted")
+	}
+	if st, _ = col.markFound("100-1", 0, map[string]int{"fig-1|head|0": 1}, need); st.Status != statusComplete {
+		t.Errorf("all found: %+v", st)
+	}
+	col, _ = openCollection(dir) // everything must survive a restart
+	if cp := col.Sets[0].Copies; cp[0].Status != statusComplete || cp[1].Status != statusUnknown {
+		t.Errorf("%+v", cp)
+	}
+	col.setStatus("100-1", 0, statusIncomplete)
+	if st, _ = col.markFound("100-1", 0, map[string]int{"3001|4": 9}, need); st.Status != statusIncomplete || st.Found["3020|0"] != 2 {
+		t.Errorf("unmarking one: %+v", st)
+	}
+	if st, _ = col.resetFound("100-1", 0); st.Status != statusIncomplete || len(st.Found) != 0 {
+		t.Errorf("reset: %+v", st)
+	}
+	col.setStatus("100-1", 1, statusComplete)
+	col.removeCopy("100-1", 0)
+	if s := col.Sets[0]; s.Qty != 1 || s.Copies[0].Status != statusComplete {
+		t.Errorf("the wrong copy was removed: %+v", s)
+	}
+	col.add([]string{"100-1"})
+	if s := col.Sets[0]; s.Copies[0].Status != statusComplete || s.Copies[1].Status != statusUnknown {
+		t.Errorf("an added copy starts as unknown: %+v", s)
 	}
 }

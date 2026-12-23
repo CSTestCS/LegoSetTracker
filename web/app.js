@@ -62,7 +62,7 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest('a[href^="#"]')) { if (dialog.open) dialog.close(); return; }
   const p = e.target.closest('[data-part]');
-  if (p && !e.target.closest('summary, .chip')) return showPart(p.dataset.part, p.dataset.color);
+  if (p && !e.target.closest('summary, .chip, .find')) return showPart(p.dataset.part, p.dataset.color);
   const f = e.target.closest('[data-fig]');
   if (f && !e.target.closest('.chip')) return showFig(f.dataset.fig);
 });
@@ -154,10 +154,19 @@ const partCells = p => `<td style="width:72px">${image(p.img, 'pic')}</td>
   <td><button class="pname">${esc(p.name)}</button><div class="dim">${esc(p.part)}</div></td>
   <td style="white-space:nowrap">${swatch(p.color)}${esc(p.color.name)}</td>`;
 
-const partRowHTML = (p, shared) => `<tr class="go" data-part="${esc(p.part)}" data-color="${p.color.id}">${partCells(p)}
-  <td class="r num">${num(p.qty)}${p.spare ? `<div class="dim">+${num(p.spare)} spare</div>` : ''}</td>${shared ? `<td>${sharing(p)}</td>` : ''}</tr>`;
+// The control for marking a piece as found; `st` is the copy being checked.
+const findCell = (p, st) => {
+  if (!p.need) return '<td class="find"></td>';
+  const n = Math.min(st.found[p.key] || 0, p.need), b = (to, label, text, off) => `<button data-to="${to}" aria-label="${label}"${off ? ' disabled' : ''}>${text}</button>`;
+  return `<td class="find${n === p.need ? ' done' : ''}" data-key="${esc(p.key)}" data-need="${p.need}"><span class="tick">${p.need > 1 ? b(n - 1, 'One fewer found', '−', n === 0) : ''}
+    <span class="num">${num(n)} / ${num(p.need)}</span>${p.need > 1 ? b(n + 1, 'One more found', '+', n === p.need) : ''}
+    <button class="all" data-to="${n === p.need ? 0 : p.need}" aria-pressed="${n === p.need}">${n === p.need ? '✓ Found' : p.need > 1 ? 'All found' : 'Found'}</button></span></td>`;
+};
 
-function partTable(parts, { shared = true, group = '' } = {}) {
+const partRowHTML = (p, shared, st) => `<tr class="go" data-part="${esc(p.part)}" data-color="${p.color.id}">${partCells(p)}
+  <td class="r num">${num(p.qty)}${p.spare ? `<div class="dim">+${num(p.spare)} spare</div>` : ''}</td>${st ? findCell(p, st) : ''}${shared ? `<td>${sharing(p)}</td>` : ''}</tr>`;
+
+function partTable(parts, { shared = true, group = '', check = null } = {}) {
   let last = null;
   const key = p => group === 'color' ? p.color.name : p.category;
   const rows = parts.map(p => {
@@ -165,16 +174,20 @@ function partTable(parts, { shared = true, group = '' } = {}) {
     if (group && key(p) !== last) {
       last = key(p);
       const n = parts.filter(x => key(x) === last).reduce((a, x) => a + x.qty, 0);
-      h = `<tr class="ghead"><td colspan="5">${group === 'color' ? swatch(p.color) : ''}${esc(last)} <span class="dim">${plural(n, 'piece')}</span></td></tr>`;
+      h = `<tr class="ghead"><td colspan="6">${group === 'color' ? swatch(p.color) : ''}${esc(last)} <span class="dim">${plural(n, 'piece')}</span></td></tr>`;
     }
-    return h + partRowHTML(p, shared);
+    return h + partRowHTML(p, shared, check);
   }).join('');
-  return `<table><thead><tr><th></th><th>Part</th><th>Color</th><th class="r">Quantity</th>${shared ? '<th>Also in your sets</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table><thead><tr><th></th><th>Part</th><th>Color</th><th class="r">Quantity</th>${check ? '<th>Found</th>' : ''}${shared ? '<th>Also in your sets</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 /* ---------- Sets ---------- */
 
-const state = { setSort: 'added', setFilter: '', pdf: false };
+const STATUSES = [['unknown', 'Unknown'], ['incomplete', 'Incomplete'], ['complete', 'Complete']];
+const statusName = Object.fromEntries(STATUSES);
+const stateTag = c => `<span class="state ${c.status}">${statusName[c.status]}${c.status === 'incomplete' ? `: ${num(c.have)} of ${num(c.need)}` : ''}</span>`;
+
+const state = { setSort: 'added', setFilter: '', setStatus: '' };
 
 async function pageSets(isCurrent) {
   const d = await api('/api/collection');
@@ -191,7 +204,8 @@ async function pageSets(isCurrent) {
     <div class="row" style="margin-bottom:16px"><input id="sf" type="search" placeholder="Filter my sets" aria-label="Filter my sets" value="${esc(state.setFilter)}">
       <label class="row" style="gap:8px">Sort by <select id="ss">
         ${[['added', 'Recently added'], ['num', 'Set number'], ['name', 'Name'], ['year', 'Newest release'], ['theme', 'Theme'], ['pieces', 'Most pieces']].map(([v, l]) => `<option value="${v}"${state.setSort === v ? ' selected' : ''}>${l}</option>`).join('')}
-      </select></label><span class="grow"></span><a class="btn" href="/export/sets.csv" download>Export CSV</a></div>
+      </select></label><label class="row" style="gap:8px">Status <select id="st">${options([['', 'Any'], ...STATUSES], state.setStatus)}</select></label>
+      <span class="grow"></span><a class="btn" href="/export/sets.csv" download>Export CSV</a></div>
     <div class="grid" id="grid"></div>`
     : `<div class="empty"><h2>Add your first set</h2><p>Type the number printed on the box or instructions. You can paste several numbers at once.</p></div>`}
   </div>`;
@@ -205,14 +219,15 @@ async function pageSets(isCurrent) {
       name: (a, b) => a.name.localeCompare(b.name), year: (a, b) => b.year - a.year,
       theme: (a, b) => a.theme.localeCompare(b.theme) || a.name.localeCompare(b.name), pieces: (a, b) => b.pieces - a.pieces,
     }[state.setSort];
-    const list = d.sets.map((s, i) => ({ ...s, i })).filter(s => `${s.num} ${s.name} ${s.theme} ${s.year}`.toLowerCase().includes(q)).sort(cmp);
+    const list = d.sets.map((s, i) => ({ ...s, i })).filter(s => `${s.num} ${s.name} ${s.theme} ${s.year}`.toLowerCase().includes(q) && (!state.setStatus || s.copies.some(c => c.status === state.setStatus))).sort(cmp);
     $('#grid').innerHTML = list.map(s => `<a class="card" href="${setHref(s.num)}">${image(s.img, 'shot', 400)}
       <span class="body"><strong>${esc(s.name)}</strong><span class="dim">${esc(s.num)}${s.year ? ` · ${s.year}` : ''}</span>
       <span class="dim">${esc(s.theme)}</span><span class="row" style="margin-top:auto;padding-top:6px;gap:8px"><span class="num">${plural(s.pieces, 'piece')}</span>
-      ${s.qty > 1 ? `<span class="badge">×${s.qty}</span>` : ''}</span></span></a>`).join('')
+      ${s.qty > 1 ? `<span class="badge">×${s.qty}</span>` : ''}</span><span class="states">${s.copies.map(stateTag).join('')}</span></span></a>`).join('')
       || '<p class="dim">None of your sets match that filter.</p>';
   };
   $('#sf').oninput = e => { state.setFilter = e.target.value; draw(); };
+  $('#st').onchange = e => { state.setStatus = e.target.value; draw(); };
   $('#ss').onchange = e => { state.setSort = e.target.value; draw(); };
   draw();
 }
@@ -282,13 +297,15 @@ function choose(r) {
 
 /* ---------- One set ---------- */
 
-const setView = { num: '', tab: 'parts', q: '', group: 'category' };
+const setView = { num: '', tab: 'parts', q: '', group: 'category', copy: 0, missing: false };
 
 async function pageSet(isCurrent, id) {
   const s = await api('/api/set?num=' + enc(id));
   if (!isCurrent()) return;
   setNames = s.names;
-  if (setView.num !== id) Object.assign(setView, { num: id, tab: 'parts', q: '' });
+  if (setView.num !== id) Object.assign(setView, { num: id, tab: 'parts', q: '', copy: 0, missing: false });
+  setView.copy = Math.max(0, Math.min(setView.copy, s.copies.length - 1));
+  s.check = () => { const c = s.copies[setView.copy]; return c?.status === 'incomplete' ? c : null; };
   const pieces = s.parts.reduce((a, p) => a + p.qty, 0), figs = s.figs.reduce((a, f) => a + f.qty, 0);
   const tabs = [['parts', `Parts (${num(pieces)})`], ['figs', `Minifigures (${num(figs)})`], ['inst', 'Instructions']];
   main.innerHTML = `<div class="wrap"><a href="#/sets">All sets</a>
@@ -297,6 +314,7 @@ async function pageSet(isCurrent, id) {
       ${s.subsets.length ? `<dt>Includes</dt><dd>${s.subsets.map(x => `<a href="${setHref(x.num)}">${esc(x.num)} ${esc(x.name)}</a>${x.qty > 1 ? ` ×${x.qty}` : ''}`).join('<br>')}</dd>` : ''}</dl>
       <div class="row" style="margin-top:18px">${s.qty ? `<span>Copies owned</span><span class="stepper"><button data-d="-1" aria-label="One fewer">−</button><span>${s.qty}</span><button data-d="1" aria-label="One more">+</button></span>
         <button class="btn danger" id="rm">Remove from my sets</button>` : '<button class="btn primary" id="own">Add to my sets</button>'}</div></div></div>
+    ${s.qty ? '<section class="progress" id="prog" aria-label="Completeness"></section>' : ''}
     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-t="${k}">${l}</button>`).join('')}</div>
     <div id="tab" role="tabpanel"></div></div>`;
 
@@ -307,12 +325,79 @@ async function pageSet(isCurrent, id) {
       const top = main.scrollTop; await route(); main.scrollTop = top;
     }
   };
-  $$('.stepper button').forEach(b => b.onclick = () => setQty(s.qty + Number(b.dataset.d)));
+  $$('.stepper button').forEach(b => b.onclick = async () => {
+    if (b.dataset.d === '1' || s.qty === 1) return setQty(s.qty + Number(b.dataset.d));
+    const n = setView.copy, c = s.copies[n];
+    if ((c.status !== 'unknown' || c.have) && !await confirmBox(`Remove copy ${n + 1}?`, `Its status (${statusName[c.status]}) and found pieces will be lost.`, 'Remove copy')) return;
+    await queue;
+    try { await api('/api/sets/remove-copy', { num: id, copy: n }); } catch (e) { return toast(e.message); }
+    route();
+  });
   if ($('#rm')) $('#rm').onclick = () => setQty(0);
   if ($('#own')) $('#own').onclick = async () => {
     try { await api('/api/sets', { input: id }); } catch (e) { return toast(e.message); }
     toast(`Added ${s.num} ${s.name}`); route();
   };
+
+  let queue = Promise.resolve();
+  // Status and found pieces of the selected copy.
+  const redraw = () => { drawProgress(); if (setView.tab !== 'inst') show(setView.tab); };
+  const change = async (path, data) => {
+    const n = setView.copy;
+    await queue; // let earlier piece changes be saved first
+    try { s.copies[n] = await api(path, { num: id, copy: n, ...data }); } catch (e) { toast(e.message); }
+    if (isCurrent()) redraw();
+  };
+  const drawProgress = () => {
+    const el = $('#prog'), c = s.copies[setView.copy];
+    if (!el) return;
+    const seg = (list, cur, attr) => `<span class="seg">${list.map(([v, l]) => `<button ${attr}="${v}" aria-pressed="${v === cur}">${l}</button>`).join('')}</span>`;
+    el.innerHTML = `${s.qty > 1 ? `<label class="row" style="gap:8px">Copy <select id="copy">${s.copies.map((x, i) => `<option value="${i}"${i === setView.copy ? ' selected' : ''}>${i + 1}: ${statusName[x.status]}</option>`).join('')}</select></label>` : ''}
+      <span class="row" style="gap:8px"><span>Status</span>${seg(STATUSES, c.status, 'data-status')}</span>
+      ${c.status === 'incomplete' ? `<span class="row grow" style="gap:10px"><progress max="${c.need || 1}" value="${c.have}" aria-label="Pieces found"></progress><span class="num">${num(c.have)} of ${num(c.need)} pieces found</span></span>` : '<span class="grow dim">'
+        + (c.status === 'unknown' ? 'Choose Incomplete to check off the pieces you find.' : 'All pieces are there.') + '</span>'}
+      ${c.have || c.status === 'complete' ? '<button class="btn danger" id="reset">Reset found pieces</button>' : ''}`;
+    if ($('#copy')) $('#copy').onchange = e => { setView.copy = Number(e.target.value); redraw(); };
+    $$('[data-status]', el).forEach(b => b.onclick = () => b.dataset.status !== c.status && change('/api/sets/status', { status: b.dataset.status }));
+    if ($('#reset')) $('#reset').onclick = async () => {
+      if (await confirmBox('Reset found pieces?', 'Every piece will be marked as not found and the status becomes Incomplete.', 'Reset')) change('/api/sets/reset', {});
+    };
+  };
+
+  // Marks pieces at once on screen and saves in order in the background.
+  s.mark = items => {
+    const n = setView.copy, c = s.copies[n];
+    for (const [k, v] of Object.entries(items)) {
+      c.have += v - (c.found[k] || 0);
+      c.found[k] = v;
+    }
+    drawProgress();
+    queue = queue.then(async () => {
+      let r;
+      try { r = await api('/api/sets/found', { num: id, copy: n, items }); } catch (e) {
+        toast(e.message);
+        if (isCurrent()) route();
+        return;
+      }
+      if (r.status === 'complete') {
+        s.copies[n] = r;
+        toast(`All pieces found. ${s.name} is now complete.`);
+        if (isCurrent()) redraw();
+      }
+    });
+  };
+  $('#tab').onclick = e => {
+    const b = e.target.closest('.find button'), st = s.check();
+    if (!b || !st) return;
+    const td = b.closest('.find'), p = { key: td.dataset.key, need: Number(td.dataset.need) };
+    const i = $$('button', td).indexOf(b);
+    s.mark({ [p.key]: Number(b.dataset.to) });
+    const row = td.parentElement;
+    td.outerHTML = findCell(p, st);
+    const again = $$('.find button', row)[i];
+    if (again && !again.disabled) again.focus(); else $('.find .all', row).focus();
+  };
+  drawProgress();
 
   const show = t => {
     setView.tab = t;
@@ -327,22 +412,33 @@ function tabParts(el, s) {
   if (!s.parts.length) { el.innerHTML = '<p class="empty">The catalogue has no part list for this set.</p>'; return; }
   el.innerHTML = `<div class="row" style="margin-bottom:12px"><input type="search" id="pf" placeholder="Filter by name, number or color" aria-label="Filter parts" style="width:300px" value="${esc(setView.q)}">
     <label class="row" style="gap:8px">Group by <select id="pg"><option value="category">Category</option><option value="color">Color</option><option value="">Nothing</option></select></label>
-    <label class="row" style="gap:6px"><input type="checkbox" id="only"> Shared with my other sets</label><span class="dim" id="cnt"></span></div><div id="pt"></div>`;
+    <label class="row" style="gap:6px"><input type="checkbox" id="only"> Shared with my other sets</label>
+    ${s.check() ? '<label class="row" style="gap:6px"><input type="checkbox" id="miss"> Still missing</label>' : ''}<span class="dim grow" id="cnt"></span>
+    ${s.check() ? '<button class="btn" id="allf">Mark all shown as found</button>' : ''}</div><div id="pt"></div>`;
   $('#pg').value = setView.group;
+  const st = s.check();
+  let shown = [];
   const draw = () => {
     const words = setView.q.toLowerCase().split(/\s+/).filter(Boolean);
     let list = s.parts.filter(p => {
       const h = `${p.name} ${p.part} ${p.color.name} ${p.category}`.toLowerCase();
-      return words.every(w => h.includes(w)) && (!$('#only').checked || p.shared.length);
+      return words.every(w => h.includes(w)) && (!$('#only').checked || p.shared.length)
+        && (!st || !setView.missing || (st.found[p.key] || 0) < p.need);
     });
+    shown = list;
     const g = setView.group;
     if (g) list = list.sort((a, b) => (g === 'color' ? a.color.name.localeCompare(b.color.name) : a.category.localeCompare(b.category)) || a.name.localeCompare(b.name, 'en', { numeric: true }));
     $('#cnt').textContent = plural(list.length, 'different part');
-    $('#pt').innerHTML = list.length ? partTable(list, { group: g }) : '<p class="empty">No parts match.</p>';
+    $('#pt').innerHTML = list.length ? partTable(list, { group: g, check: st }) : '<p class="empty">No parts match.</p>';
   };
   $('#pf').oninput = e => { setView.q = e.target.value; draw(); };
   $('#pg').onchange = e => { setView.group = e.target.value; draw(); };
   $('#only').onchange = draw;
+  if (st) {
+    $('#miss').checked = setView.missing;
+    $('#miss').onchange = e => { setView.missing = e.target.checked; draw(); };
+    $('#allf').onclick = () => { const items = Object.fromEntries(shown.filter(p => p.need).map(p => [p.key, p.need])); if (Object.keys(items).length) { s.mark(items); draw(); } };
+  }
   draw();
 }
 
@@ -350,8 +446,13 @@ function tabFigs(el, s) {
   el.innerHTML = s.figs.length ? s.figs.map(f => `<details class="fig"><summary>${image(f.img, 'pic')}
     <span class="grow"><strong>${esc(f.name)}</strong>${f.qty > 1 ? ` <span class="badge">×${f.qty}</span>` : ''}<br><span class="dim">${esc(f.num)} · ${plural(f.numParts, 'part')} · in ${plural(f.sets, 'LEGO set')}</span></span>
     <span>${f.shared.length ? `<span class="dim">Also in your sets</span><span class="chips">${chipList(f.shared, ([n, q]) => setChip(n, q))}</span>` : '<span class="dim">Only this set</span>'}</span></summary>
-    ${partTable(f.parts)}</details>`).join('')
+    ${s.check() ? `<div class="row" style="padding:0 14px 10px"><button class="btn" data-figall="${esc(f.num)}">${f.qty > 1 ? `Mark all ${f.qty} figures as found` : "Mark whole figure as found"}</button></div>` : ''}${partTable(f.parts, { check: s.check() })}</details>`).join('')
     : '<div class="empty"><h2>No minifigures</h2><p>This set does not include any.</p></div>';
+  $$('[data-figall]', el).forEach(b => b.onclick = () => {
+    const f = s.figs.find(x => x.num === b.dataset.figall), d = b.closest('details');
+    s.mark(Object.fromEntries(f.parts.filter(p => p.need).map(p => [p.key, p.need])));
+    $('table', d).outerHTML = partTable(f.parts, { check: s.check() });
+  });
 }
 
 const bookCard = b => `<button class="card" data-pdf="${esc(b.url)}" data-title="${esc(b.title)}">${image(b.img, 'shot')}
@@ -364,10 +465,13 @@ async function tabInstructions(el, s) {
   const offi = $('#offi', el), alts = $('#alts', el);
   const link = (u, t) => `<a class="btn" href="${u}">${t}</a>`;
   const community = `${link(`https://rebrickable.com/sets/${enc(s.num)}/#alt_builds`, 'Alternate builds on Rebrickable')}`;
+  // WorldBricks groups sets by hundreds; higher numbers are grouped differently,
+  // and those sets are rarely missing from LEGO.com, so they get its start page.
+  const n = /^\d+$/.test(base) ? Number(base) : Infinity, lo = Math.floor(n / 100) * 100;
+  const wb = 'https://www.worldbricks.com/en/' + (n < 10300 ? `instructions-number/${String(Math.floor(n / 1000) * 1000).padStart(4, '0')}/${lo}-${lo + 99}.html` : '');
   const archive = [
+    `<a class="btn primary" href="${wb}">Find ${esc(base)} on WorldBricks</a>`,
     link(`https://www.lego.com/en-us/service/building-instructions/${enc(base)}`, 'LEGO.com'),
-    link(`https://lego.brickinstructions.com/lego_instructions/set/${enc(base)}/`, 'Brickinstructions'),
-    link(`https://letsbuilditagain.com/instructions/${enc(base)}`, 'Let’s Build It Again'),
     link(`https://rebrickable.com/sets/${enc(s.num)}/`, 'Rebrickable')].join('');
 
   const [ins, fan] = await Promise.all([
@@ -381,8 +485,8 @@ async function tabInstructions(el, s) {
 
   offi.innerHTML = (ins.warning ? `<p class="note" style="margin-top:10px">Showing the saved list: ${esc(ins.warning)}.</p>` : '') + (mains.length
     ? `<div class="books">${mains.map(bookCard).join('')}</div>`
-    : `<div class="note${ins.error ? ' bad' : ''}" style="margin:10px 0 26px"><p>${ins.error ? `The booklets could not be loaded: ${esc(ins.error)}.` : 'LEGO.com has no instructions for this set, which is common for older sets. These sites may have a scan:'}</p>
-       <div class="row" style="margin-top:10px">${ins.error ? '<button class="btn primary" id="again">Try again</button>' : ''}${archive}</div></div>`);
+    : `<div class="note${ins.error ? ' bad' : ''}" style="margin:10px 0 26px"><p>${ins.error ? `The booklets could not be loaded: ${esc(ins.error)}.` : 'LEGO.com has no instructions for this set, which is common for older sets. WorldBricks keeps scans of them: open the list and look for ' + esc(base) + '. Its name there can differ.'}</p>
+       <div class="row" style="margin-top:10px">${ins.error ? '<button class="btn" id="again">Try again</button>' : ''}${archive}</div></div>`);
   if ($('#again', el)) $('#again', el).onclick = () => tabInstructions(el, s);
 
   alts.innerHTML = `${threeIn1 ? '<p class="note" style="margin:10px 0">This is a 3-in-1 set. The booklets above cover all three official models.</p>' : ''}
