@@ -385,3 +385,129 @@ func TestProgress(t *testing.T) {
 		t.Errorf("an added copy starts as unknown: %+v", s)
 	}
 }
+
+func TestFigNameAndFace(t *testing.T) {
+	for in, want := range map[string]string{
+		"Luke Skywalker, Black Robes": "Luke Skywalker", "Zane with Hair (Day of the Departed)": "Zane",
+		"Spider-Man in Black Symbiote Costume": "Spider-Man", "Man, Blue Jacket": "", "White Torso, Blue Legs": "", "BB-8": "BB-8",
+	} {
+		if got := figName(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+	a := faceKey(&Part{Cat: 59, Name: "Minifig Head Standard Grin Print [Solid Stud]"})
+	b := faceKey(&Part{Cat: 59, Name: "Minifig Head Standard Grin Print [Hollow Stud]"})
+	if a == "" || a != b || faceKey(&Part{Cat: 59, Name: "Minifig Head [Plain] [Hollow Stud]"}) != "" || faceKey(&Part{Cat: 11, Name: "Brick"}) != "" {
+		t.Errorf("%q %q", a, b)
+	}
+}
+
+// libraryFixture owns three sets: 1 = Luke + Leia, 2 = another Luke + Guard,
+// 3 = Clone whose face is Luke's. Leia and the Guard share a common face.
+func libraryFixture(t *testing.T) (*Catalog, *Owned, *Library) {
+	t.Helper()
+	fig := func(name string, faces ...string) figTraits {
+		m := map[string]int32{}
+		for _, f := range faces {
+			m[f] = 0
+		}
+		return figTraits{name, m}
+	}
+	c := &Catalog{traits: map[string]figTraits{"luke1": fig("luke", "L"), "luke2": fig("luke", "L2"), "leia": fig("leia", "grin"),
+		"guard": fig("guard", "grin"), "clone": fig("clone", "L")}, faceUses: map[string]int{"L": 2, "L2": 1, "grin": 500}}
+	in := func(s int) []SetUse { return []SetUse{{Set: s}} }
+	o := &Owned{Figs: map[string][]SetUse{"luke1": in(0), "leia": in(0), "luke2": in(1), "guard": in(1), "clone": in(2)}}
+	l, err := openLibrary(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, o, l
+}
+
+func pairs(ms []Match) string {
+	s := []string{}
+	for _, m := range ms {
+		s = append(s, m.A+"="+m.B)
+	}
+	return strings.Join(s, " ")
+}
+
+func TestLibraryMatches(t *testing.T) {
+	c, o, l := libraryFixture(t)
+	added := []string{"guard", "luke2"} // set 2 was just added
+	if got := pairs(l.matches(c, o, added)); got != "luke2=luke1 guard=leia" {
+		t.Fatalf("best match first, one per pair: %s", got)
+	}
+	l.edit(func(l *Library) { l.merge("luke1", "luke2") })
+	if got := pairs(l.matches(c, o, added)); got != "guard=leia luke2=luke1" && got != "guard=leia" {
+		t.Errorf("after yes: %s", got)
+	}
+	// "No" for one Luke holds for the whole character.
+	l.edit(func(l *Library) {
+		l.Different = append(l.Different, [2]string{"clone", "luke2"}, [2]string{"guard", "leia"})
+	})
+	if got := pairs(l.matches(c, o, nil)); got != "" {
+		t.Errorf("everything is answered: %s", got)
+	}
+	l2, err := openLibrary(filepath.Dir(l.path))
+	if err != nil || l2.char("luke2") != "luke1" || len(l2.Different) != 2 {
+		t.Fatalf("not saved: %v %+v", err, l2)
+	}
+	// Separating the figure that serves as the id keeps the rest together.
+	l.edit(func(l *Library) { l.merge("luke1", "leia"); l.Names["luke1"] = "Twins"; l.separate("luke1") })
+	if l.char("luke1") != "luke1" || l.char("luke2") != l.char("leia") || l.Names[l.char("leia")] != "Twins" {
+		t.Errorf("separate: %+v", l)
+	}
+	if got := pairs(l.matches(c, o, []string{"luke1"})); strings.Contains(got, "luke2") {
+		t.Errorf("a separated figure is asked about again: %s", got)
+	}
+	// Figures that arrive in one box are not compared with each other.
+	o.Figs["guard"] = o.Figs["leia"]
+	if got := pairs(l.matches(c, o, []string{"guard", "leia"})); strings.Contains(got, "guard=leia") || strings.Contains(got, "leia=guard") {
+		t.Errorf("same box: %s", got)
+	}
+}
+
+func TestAttachPDF(t *testing.T) {
+	app, err := newApp(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.install(fixtureCatalog(t))
+	h := app.handler("app")
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = "app"
+		r.Header.Set("X-App", "1")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	const u = "/api/set/pdfs?num=100-1&kind=main&title=Scan"
+	if w := call("POST", u, "<html>not a pdf"); w.Code != 400 {
+		t.Errorf("non-PDF: %d", w.Code)
+	}
+	var at Attachment
+	json.Unmarshal(call("POST", u, "%PDF-1.4 hello").Body.Bytes(), &at)
+	if w := call("GET", "/pdf/attached/"+at.ID, ""); w.Code != 200 || w.Body.String() != "%PDF-1.4 hello" || w.Header().Get("Content-Type") != "application/pdf" {
+		t.Errorf("open: %d %q", w.Code, w.Body)
+	}
+	if b := call("GET", "/api/set/pdfs?num=200-1", "").Body.String(); strings.TrimSpace(b) != "[]" {
+		t.Errorf("other set: %s", b)
+	}
+	call("POST", "/api/set/pdfs/remove", `{"id":"`+at.ID+`"}`)
+	if b := call("GET", "/api/set/pdfs?num=100-1", "").Body.String(); strings.TrimSpace(b) != "[]" {
+		t.Errorf("removed: %s", b)
+	}
+	if e, _ := filepath.Glob(filepath.Join(app.attachDir(), "*.pdf")); len(e) != 0 {
+		t.Errorf("left behind: %v", e)
+	}
+	// Adding a set reports its figures as new only the first time.
+	add := `{"input":"100-1"}`
+	if b := call("POST", "/api/sets", add).Body.String(); !strings.Contains(b, `"newFigs":["fig-1"]`) {
+		t.Errorf("first: %s", b)
+	}
+	if b := call("POST", "/api/sets", add).Body.String(); !strings.Contains(b, `"newFigs":[]`) {
+		t.Errorf("second: %s", b)
+	}
+}

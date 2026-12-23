@@ -32,6 +32,7 @@ type App struct {
 	cat      *Catalog
 	owned    *Owned
 	coll     *Collection
+	lib      *Library
 	settings Settings
 	loading  bool
 	lastErr  string
@@ -52,7 +53,11 @@ func newApp(dataDir, cacheDir string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{dataDir: dataDir, cacheDir: cacheDir, coll: coll,
+	lib, err := openLibrary(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	a := &App{dataDir: dataDir, cacheDir: cacheDir, coll: coll, lib: lib,
 		catalogURL: defaultCatalogURL, legoURL: defaultLegoURL, rebrickURL: defaultRebrickURL,
 		openURL: openExternal}
 	if err := readJSON(a.settingsPath(), &a.settings); err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -21,27 +21,33 @@ because the file is not code-signed: choose **More info**, then **Run anyway**.
 - **Instructions**: LEGO's own PDF booklets and official alternate builds open
   inside the app and are kept for offline use. LEGO.com has nothing for many older
   sets, so the page links to the matching number list on
-  [WorldBricks](https://www.worldbricks.com/en/), which opens in your browser. Fan-designed alternates link
+  [WorldBricks](https://www.worldbricks.com/en/), which opens in your browser.
+  Attach a PDF you downloaded to open it in the app like LEGO's own booklets. Fan-designed alternates link
   to Rebrickable, or are listed in the app once you add a free Rebrickable API key
   in Settings.
 - **Parts**: everything you own, or every LEGO part. Filter by size, color,
   category, rarity, print, transparency and minifigure use; sort by any column.
   Search accepts names, part numbers, colors and sizes together: `red brick 2x4`,
   `plate 1x*`, `slope 1x2x2/3`. `4x2` and `2x4` mean the same.
-- **Minifigures**: every figure you own and the sets it came from.
+- **Minifigures**: a library of every figure you own, grouped into characters. When
+  you add a set with a figure that shares its name or its printed face with one in
+  the library, the app shows both with their sets and asks whether they are the same
+  character: yes, no, or no to all. Close the question to answer later. In the
+  library you can rename characters, combine them and take figures out.
 
 Rarity is the number of LEGO sets ever released that contain the part in that
 color, including inside minifigures.
 
 ### Where your data is
 
-Your collection is `%APPDATA%\LegoSetTracker\collection.json`, with the previous
-version beside it as `collection.json.bak`. Copy that file to back it up. The
-catalogue and saved instructions are in `%LOCALAPPDATA%\LegoSetTracker` and can be
-downloaded again. Images load from the internet.
+Your collection, minifigure library and attached PDFs are in
+`%APPDATA%\LegoSetTracker`. Copy that folder to back them up. The catalogue and
+saved instructions are in `%LOCALAPPDATA%\LegoSetTracker` and can be downloaded again. Images load from the internet.
 
 ## Limits
 
+- Names and faces come from catalogue descriptions. Blank heads and descriptions such
+  as "Man, Blue Jacket" are not treated as a shared face or name.
 - Part totals are what each set contained when new, even while a set is Incomplete.
 - Sizes come from part names, because the catalogue has no size field. Parts
   without a size in their name (most minifigure parts, for example) are not found
@@ -63,6 +69,8 @@ go run . -serve 127.0.0.1:8321 -data ./dist/dev
 | `partsquery.go` | Part filters, search and sorting |
 | `collection.go` | Your sets, saved safely |
 | `progress.go` | Set status and found pieces |
+| `characters.go`, `characters_api.go` | Minifigure library and matching |
+| `attachments.go` | PDFs attached to sets |
 | `instructions.go` | LEGO.com booklets and Rebrickable alternates |
 | `app.go`, `server.go` | Startup, catalogue updates, local API |
 | `window_windows.go` | The app window (WebView2) |

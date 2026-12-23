@@ -249,8 +249,9 @@ function setupAdd() {
       await route();
     }
     if (r.notFound.length && !r.ambiguous.length && $('#setno')) $('#setno').value = r.notFound.join(' ');
-    if (r.ambiguous.length) return choose(r);
+    if (r.ambiguous.length) return askSame(r.newFigs.concat(await choose(r)));
     if (r.notFound.length) toast(`${r.added.length ? `Added ${plural(r.added.length, 'set')}. ` : ''}No set found for: ${r.notFound.join(', ')}`);
+    await askSame(r.newFigs);
     $('#setno')?.focus();
   };
   form.onsubmit = e => { e.preventDefault(); add(sel >= 0 ? $$('.pick', box)[sel].dataset.num : input.value); };
@@ -279,7 +280,9 @@ function setupAdd() {
   input.onblur = () => setTimeout(() => { if (!form.contains(document.activeElement)) hide(); }, 100);
 }
 
+// Resolves with the minifigures that the chosen sets brought into the library.
 function choose(r) {
+  const fresh = [];
   openDialog(`<h2 style="margin-top:0">Which set do you have?</h2>
     ${r.notFound.length ? `<p class="note bad" style="margin-bottom:12px">No set found for: ${esc(r.notFound.join(', '))}</p>` : ''}
     ${r.ambiguous.map(a => `<div class="choice"><p style="margin:14px 0 6px">LEGO used the number <strong>${esc(a.input)}</strong> more than once:</p>${a.options.map(pickRow).join('')}</div>`).join('')}
@@ -288,11 +291,13 @@ function choose(r) {
     try {
       const x = await api('/api/sets', { input: b.dataset.num });
       toast(`Added ${x.added[0].num} ${x.added[0].name}`);
+      fresh.push(...x.newFigs);
     } catch (e) { return toast(e.message); }
     b.closest('.choice').remove();
     if (!$('.choice', dialog)) dialog.close();
     route();
   });
+  return new Promise(done => dialog.addEventListener('close', () => done(fresh), { once: true }));
 }
 
 /* ---------- One set ---------- */
@@ -335,8 +340,11 @@ async function pageSet(isCurrent, id) {
   });
   if ($('#rm')) $('#rm').onclick = () => setQty(0);
   if ($('#own')) $('#own').onclick = async () => {
-    try { await api('/api/sets', { input: id }); } catch (e) { return toast(e.message); }
-    toast(`Added ${s.num} ${s.name}`); route();
+    let r;
+    try { r = await api('/api/sets', { input: id }); } catch (e) { return toast(e.message); }
+    toast(`Added ${s.num} ${s.name}`);
+    await route();
+    askSame(r.newFigs);
   };
 
   let queue = Promise.resolve();
@@ -458,6 +466,23 @@ function tabFigs(el, s) {
 const bookCard = b => `<button class="card" data-pdf="${esc(b.url)}" data-title="${esc(b.title)}">${image(b.img, 'shot')}
   <span class="body"><strong>${esc(b.title)}</strong><span class="dim">${b.saved ? 'Saved for offline use' : 'PDF from LEGO.com'}</span></span></button>`;
 
+const ownCard = p => `<div class="own"><button class="card" data-own="/pdf/attached/${p.id}" data-title="${esc(p.title)}"><span class="shot noimg">PDF</span>
+  <span class="body"><strong>${esc(p.title)}</strong><span class="dim">Attached by you</span></span></button><button class="link" data-detach="${p.id}">Remove</button></div>`;
+
+async function attach(s, kind, files) {
+  let ok = 0;
+  for (const f of files) {
+    toast(`Attaching ${f.name}…`);
+    try {
+      const r = await fetch(`/api/set/pdfs?num=${enc(s.num)}&kind=${kind}&title=${enc(f.name.replace(/\.pdf$/i, ''))}`, { method: 'POST', headers: { 'X-App': '1' }, body: f });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The PDF could not be saved.');
+      ok++;
+    } catch (e) { toast(`${f.name}: ${e.message}`); return ok; }
+  }
+  toast(`Attached ${plural(ok, 'PDF')}`);
+  return ok;
+}
+
 async function tabInstructions(el, s) {
   const base = s.num.replace(/-\d+$/, '');
   el.innerHTML = `<h2>Building instructions</h2><div id="offi"><p class="dim" style="margin:10px 0 26px">Looking on LEGO.com…</p></div>
@@ -474,29 +499,50 @@ async function tabInstructions(el, s) {
     link(`https://www.lego.com/en-us/service/building-instructions/${enc(base)}`, 'LEGO.com'),
     link(`https://rebrickable.com/sets/${enc(s.num)}/`, 'Rebrickable')].join('');
 
-  const [ins, fan] = await Promise.all([
+  const [ins, fan, own] = await Promise.all([
     api('/api/set/instructions?num=' + enc(s.num)).catch(e => ({ error: e.message, booklets: [] })),
     api('/api/set/alternates?num=' + enc(s.num)).catch(e => ({ error: e.message, builds: [] })),
+    api('/api/set/pdfs?num=' + enc(s.num)).catch(e => { toast(e.message); return []; }),
   ]);
   if (!offi.isConnected) return;
   const kind = k => ins.booklets.filter(b => b.kind === k);
   const mains = [...kind('main'), ...kind('info')], alt = kind('alt');
+  const mine = k => own.filter(p => p.kind === k).map(ownCard).join('');
+  const picker = k => `<label class="btn file">Attach PDF<input type="file" accept="application/pdf,.pdf" multiple data-attach="${k}"></label>`;
   const threeIn1 = /3-in-1/.test(s.theme);
 
   offi.innerHTML = (ins.warning ? `<p class="note" style="margin-top:10px">Showing the saved list: ${esc(ins.warning)}.</p>` : '') + (mains.length
-    ? `<div class="books">${mains.map(bookCard).join('')}</div>`
-    : `<div class="note${ins.error ? ' bad' : ''}" style="margin:10px 0 26px"><p>${ins.error ? `The booklets could not be loaded: ${esc(ins.error)}.` : 'LEGO.com has no instructions for this set, which is common for older sets. WorldBricks keeps scans of them: open the list and look for ' + esc(base) + '. Its name there can differ.'}</p>
-       <div class="row" style="margin-top:10px">${ins.error ? '<button class="btn" id="again">Try again</button>' : ''}${archive}</div></div>`);
+    ? `<div class="books">${mains.map(bookCard).join('')}${mine('main')}</div><p style="margin:-10px 0 26px">${picker('main')}</p>`
+    : `${mine('main') ? `<div class="books">${mine('main')}</div>` : ''}<div class="note${ins.error ? ' bad' : ''}" style="margin:10px 0 26px"><p>${ins.error ? `The booklets could not be loaded: ${esc(ins.error)}.` : 'LEGO.com has no instructions for this set, which is common for older sets. WorldBricks keeps scans of them: open the list and look for ' + esc(base) + '. Its name there can differ. Download the PDF and attach it here to open it in the app.'}</p>
+       <div class="row" style="margin-top:10px">${ins.error ? '<button class="btn" id="again">Try again</button>' : ''}${archive}${picker('main')}</div></div>`);
   if ($('#again', el)) $('#again', el).onclick = () => tabInstructions(el, s);
 
   alts.innerHTML = `${threeIn1 ? '<p class="note" style="margin:10px 0">This is a 3-in-1 set. The booklets above cover all three official models.</p>' : ''}
     ${alt.length ? `<p class="dim" style="margin-top:8px">Official alternates from LEGO</p><div class="books">${alt.map(bookCard).join('')}</div>` : ''}
+    ${mine('alt') ? `<p class="dim" style="margin-top:8px">Your PDFs</p><div class="books">${mine('alt')}</div>` : ''}
     ${fan.builds.length ? `<p class="dim">Fan designs using only this set’s parts</p><div class="books">${fan.builds.map(b => `<a class="card" href="${esc(/^https:/.test(b.moc_url) ? b.moc_url : 'https://rebrickable.com/')}">${image(b.moc_img_url, 'shot')}
       <span class="body"><strong>${esc(b.name)}</strong><span class="dim">by ${esc(b.designer_name)}</span><span class="dim">${plural(b.num_parts, 'piece')}</span></span></a>`).join('')}</div>` : ''}
     ${fan.error ? `<p class="note bad" style="margin:10px 0">Fan designs could not be loaded: ${esc(fan.error)}.</p>` : ''}
-    ${!alt.length && !fan.builds.length && !fan.error && !fan.needsKey ? '<p class="dim" style="margin:10px 0">No alternate builds found.</p>' : ''}
-    <div class="row" style="margin-top:10px">${community}${fan.needsKey ? '<span class="dim">To list fan designs here, add a free Rebrickable key in <a href="#/settings">Settings</a>.</span>' : ''}</div>`;
+    ${!alt.length && !mine('alt') && !fan.builds.length && !fan.error && !fan.needsKey ? '<p class="dim" style="margin:10px 0">No alternate builds found.</p>' : ''}
+    <div class="row" style="margin-top:10px">${community}${picker('alt')}${fan.needsKey ? '<span class="dim">To list fan designs here, add a free Rebrickable key in <a href="#/settings">Settings</a>.</span>' : ''}</div>`;
 
+  const view = (title, path, online) => {
+    const keep = [...el.childNodes];
+    el.replaceChildren();
+    el.insertAdjacentHTML('beforeend', `<div class="row"><button class="btn" id="back">Back to booklets</button><h2 class="grow">${esc(title)}</h2>
+      ${online ? `<a class="btn" href="${esc(online)}">Open in browser</a>` : ''}</div><iframe class="viewer" title="Building instructions" src="${esc(path)}"></iframe>`);
+    $('#back').onclick = () => el.replaceChildren(...keep);
+    el.scrollIntoView();
+  };
+  $$('[data-attach]', el).forEach(i => i.onchange = async () => {
+    if (await attach(s, i.dataset.attach, i.files) && i.isConnected) tabInstructions(el, s);
+  });
+  $$('[data-own]', el).forEach(b => b.onclick = () => view(b.dataset.title, b.dataset.own));
+  $$('[data-detach]', el).forEach(b => b.onclick = async () => {
+    if (!await confirmBox('Remove this PDF?', 'The copy kept by this app is deleted. Your original file is not touched.', 'Remove PDF')) return;
+    try { await api('/api/set/pdfs/remove', { id: b.dataset.detach }); } catch (e) { return toast(e.message); }
+    tabInstructions(el, s);
+  });
   $$('[data-pdf]', el).forEach(b => b.onclick = async () => {
     const tag = $('.dim', b), old = tag.textContent;
     b.disabled = true;
@@ -504,12 +550,7 @@ async function tabInstructions(el, s) {
     try {
       const { path } = await api('/api/pdf', { url: b.dataset.pdf });
       if (!b.isConnected) return;
-      const keep = [...el.childNodes];
-      el.replaceChildren();
-      el.insertAdjacentHTML('beforeend', `<div class="row"><button class="btn" id="back">Back to booklets</button><h2 class="grow">${esc(b.dataset.title)}</h2>
-        <a class="btn" href="${esc(b.dataset.pdf)}">Open in browser</a></div><iframe class="viewer" title="Building instructions" src="${path}"></iframe>`);
-      $('#back').onclick = () => el.replaceChildren(...keep);
-      el.scrollIntoView();
+      view(b.dataset.title, path, b.dataset.pdf);
       tag.textContent = 'Saved for offline use';
     } catch (e) { tag.textContent = old; toast(e.message); }
     b.disabled = false;
@@ -633,28 +674,98 @@ async function pageParts(isCurrent) {
   await load(false);
 }
 
-/* ---------- Minifigures ---------- */
+/* ---------- Minifigure library ---------- */
+
+const libView = { q: '', sort: 'name', by: 'char' };
 
 async function pageMinifigs(isCurrent) {
-  const all = await api('/api/minifigs');
+  const d = await api('/api/characters');
   if (!isCurrent()) return;
-  main.innerHTML = `<div class="wrap"><div class="row" style="margin-bottom:18px"><h1>Minifigures</h1><span class="dim grow" id="fn"></span>
-    ${all.length ? `<input type="search" id="fq" placeholder="Filter by name, set or theme" aria-label="Filter minifigures" style="width:260px">
-    <label class="row" style="gap:8px">Sort by <select id="fs">${options([['name', 'Name'], ['rare', 'Rarest first'], ['qty', 'Most owned'], ['set', 'Set number']], 'name')}</select></label>` : ''}</div>
+  main.innerHTML = `<div class="wrap"><div class="row" style="margin-bottom:18px"><h1>Minifigure library</h1>
+    ${d.characters.length ? `<span class="seg"><button data-by="char">Characters</button><button data-by="fig">All figures</button></span><span class="dim grow" id="fn"></span>
+    ${d.open ? `<button class="btn" id="review">Compare possible matches (${num(d.open)})</button>` : ''}
+    <input type="search" id="fq" placeholder="Filter by name, set or theme" aria-label="Filter minifigures" style="width:230px" value="${esc(libView.q)}">
+    <label class="row" style="gap:8px">Sort by <select id="fs">${options([['name', 'Name'], ['rare', 'Rarest first'], ['qty', 'Most owned'], ['set', 'Set number']], libView.sort)}</select></label>` : ''}</div>
     <div class="grid" id="figs"></div></div>`;
-  if (!all.length) { $('#figs').outerHTML = '<div class="empty"><h2>No minifigures yet</h2><p><a href="#/sets">Add a set</a> and its minifigures appear here.</p></div>'; return; }
-  const draw = () => {
-    const words = $('#fq').value.toLowerCase().split(/\s+/).filter(Boolean);
-    const cmp = { name: (a, b) => a.name.localeCompare(b.name), rare: (a, b) => a.sets - b.sets, qty: (a, b) => b.qty - a.qty,
-      set: (a, b) => a.in[0].num.localeCompare(b.in[0].num, 'en', { numeric: true }) }[$('#fs').value];
-    const list = all.filter(f => { const h = `${f.name} ${f.num} ${f.in.map(s => `${s.num} ${s.name} ${s.theme || ''}`).join(' ')}`.toLowerCase(); return words.every(w => h.includes(w)); }).sort(cmp);
-    $('#fn').textContent = `${plural(list.length, 'different figure')}, ${num(list.reduce((a, f) => a + f.qty, 0))} in total`;
-    $('#figs').innerHTML = list.map(f => `<button class="card" data-fig="${esc(f.num)}">${image(f.img, 'shot')}<span class="body"><strong>${esc(f.name)}</strong>
-      <span class="dim">${esc(f.in.map(s => s.num).join(', '))}</span><span class="row" style="margin-top:auto;padding-top:6px;gap:8px"><span class="dim">In ${plural(f.sets, 'LEGO set')}</span>${f.qty > 1 ? `<span class="badge">×${f.qty}</span>` : ''}</span></span></button>`).join('') || '<p class="dim">No minifigures match.</p>';
+  if (!d.characters.length) { $('#figs').outerHTML = '<div class="empty"><h2>No minifigures yet</h2><p><a href="#/sets">Add a set</a> and its minifigures appear here.</p></div>'; return; }
+  const setsOf = figs => [...new Map(figs.flatMap(f => f.in).map(s => [s.num, s])).values()];
+  const items = {
+    char: d.characters.map(c => ({ ...c, img: (c.figs.find(f => f.img) || c.figs[0]).img, sets: Math.min(...c.figs.map(f => f.sets)), in: setsOf(c.figs), text: c.figs.map(f => `${f.name} ${f.num}`).join(' ') })),
+    fig: d.characters.flatMap(c => c.figs.map(f => ({ ...f, text: `${f.num} ${c.name}` }))),
   };
-  $('#fq').oninput = draw;
-  $('#fs').onchange = draw;
+  const draw = () => {
+    const words = libView.q.toLowerCase().split(/\s+/).filter(Boolean), chars = libView.by === 'char';
+    const cmp = { name: (a, b) => a.name.localeCompare(b.name), rare: (a, b) => a.sets - b.sets, qty: (a, b) => b.qty - a.qty,
+      set: (a, b) => a.in[0].num.localeCompare(b.in[0].num, 'en', { numeric: true }) }[libView.sort];
+    const list = items[libView.by].filter(f => { const h = `${f.name} ${f.text} ${f.in.map(s => `${s.num} ${s.name} ${s.theme}`).join(' ')}`.toLowerCase(); return words.every(w => h.includes(w)); }).sort(cmp);
+    $$('[data-by]').forEach(b => b.setAttribute('aria-pressed', b.dataset.by === libView.by));
+    $('#fn').textContent = `${plural(list.length, chars ? 'character' : 'different figure')}, ${plural(list.reduce((a, f) => a + f.qty, 0), 'minifigure')}`;
+    $('#figs').innerHTML = list.map(f => `<button class="card" ${chars ? `data-char="${esc(f.id)}"` : `data-fig="${esc(f.num)}"`}>${image(f.img, 'shot')}<span class="body"><strong>${esc(f.name)}</strong>
+      <span class="dim">${esc(f.in.slice(0, 4).map(s => s.num).join(', '))}${f.in.length > 4 ? ` +${f.in.length - 4} more` : ''}</span>
+      <span class="row" style="margin-top:auto;padding-top:6px;gap:8px"><span class="dim">${chars && f.figs.length > 1 ? `${f.figs.length} versions` : `In ${plural(f.sets, 'LEGO set')}`}</span>${f.qty > 1 ? `<span class="badge">×${f.qty}</span>` : ''}</span></span></button>`).join('') || '<p class="dim">No minifigures match.</p>';
+  };
+  $$('[data-by]').forEach(b => b.onclick = () => { libView.by = b.dataset.by; draw(); });
+  $('#fq').oninput = e => { libView.q = e.target.value; draw(); };
+  $('#fs').onchange = e => { libView.sort = e.target.value; draw(); };
+  $('#figs').onclick = e => { const b = e.target.closest('[data-char]'); if (b) showCharacter(d.characters.find(c => c.id === b.dataset.char), d.characters); };
+  if ($('#review')) $('#review').onclick = async () => { await askSame(); if (isCurrent()) route(); };
   draw();
+}
+
+const figSets = f => f.in.map(s => `<li>${image(s.img, 'mini')}<span><strong>${esc(s.num)}</strong> ${esc(s.name)}${s.n > 1 ? ` ×${s.n}` : ''}</span></li>`).join('');
+
+function showCharacter(c, all) {
+  const others = all.filter(x => x.id !== c.id).sort((a, b) => a.name.localeCompare(b.name));
+  openDialog(`<div class="row"><form class="row grow" id="cn" style="flex-wrap:nowrap"><input value="${esc(c.name)}" aria-label="Character name" class="grow" style="font-size:18px;font-weight:600"><button class="btn">Save name</button></form>
+      <button class="btn" data-close>Close</button></div>
+    <h2>${plural(c.figs.length, 'version')} in your sets</h2>
+    ${c.figs.map(f => `<div class="version">${image(f.img, 'pic')}<div class="grow"><button class="pname" data-fig="${esc(f.num)}">${esc(f.name)}</button><div class="dim">${esc(f.num)} · own ${num(f.qty)}</div>
+      <ul class="setlist">${figSets(f)}</ul></div>${c.figs.length > 1 ? `<button class="btn" data-split="${esc(f.num)}">Not this character</button>` : ''}</div>`).join('')}
+    ${others.length ? `<h2>Same character as</h2><form class="row" id="cm"><select class="grow" aria-label="Other character" style="min-width:0">${options(others.map(o => [o.id, `${esc(o.name)} (${esc(o.figs[0].in[0].num)})`]), '')}</select><button class="btn">Combine</button></form>` : ''}`);
+  const edit = async (data, msg) => {
+    try { await api('/api/characters/edit', { fig: c.id, ...data }); } catch (e) { return toast(e.message); }
+    dialog.close();
+    toast(msg);
+    route();
+  };
+  $('#cn').onsubmit = e => { e.preventDefault(); edit({ do: 'rename', name: $('input', e.target).value }, 'Name saved'); };
+  $$('[data-split]', dialog).forEach(b => b.onclick = () => edit({ do: 'separate', fig: b.dataset.split }, 'The figure is now its own character'));
+  if ($('#cm')) $('#cm').onsubmit = e => { e.preventDefault(); edit({ do: 'merge', other: $('select', e.target).value }, 'Combined into one character'); };
+}
+
+// Asks, one pair at a time, whether new figures are characters already in the
+// library. Without `figs` it goes through the whole library. Closing the dialog
+// leaves the remaining questions for later.
+async function askSame(figs) {
+  if (figs && !figs.length) return;
+  let answer = {}, asked = 0;
+  for (;;) {
+    let r;
+    try { r = await api('/api/characters/match', { figs, ...answer }); } catch (e) { toast(e.message); break; }
+    if (!r.question) {
+      if (dialog.open) dialog.close();
+      if (asked) toast('Minifigure library updated');
+      break;
+    }
+    const q = r.question;
+    asked++;
+    const side = (ch, label) => `<section class="side"><h2>${label}</h2>${ch.figs.map(f => `<div class="who">${image(f.img, 'shot', 400)}
+      <strong>${esc(f.name)}</strong><span class="dim">${esc(f.num)}</span><ul class="setlist">${figSets(f)}</ul></div>`).join('')}</section>`;
+    const why = q.sameName && q.sameFace ? 'They share a name and a face.' : q.sameName ? 'They share a name.' : 'They share a face.';
+    openDialog(`<h1 tabindex="-1" style="outline:none">Are these the same character?</h1>
+      <div class="row" style="margin-top:8px;gap:10px">${q.face ? image(q.face, 'pic') : ''}<p>${why}${q.sameFace && q.faceUses > 20 ? ` <span class="dim">This face is common: LEGO used it on ${num(q.faceUses)} different figures.</span>` : ''}</p></div>
+      <div class="versus">${side(q.left, figs ? 'New' : 'This figure')}${side(q.right, 'In your library')}</div>
+      <div class="actions sticky"><span class="grow dim">${r.left > 1 ? `${num(r.left - 1)} more after this` : ''}</span>
+        ${r.left > 1 ? '<button class="btn" data-ans="none">No to all</button>' : ''}<button class="btn" data-ans="no">No</button><button class="btn primary" data-ans="yes">Yes, same character</button></div>`);
+    const choice = await new Promise(done => {
+      const closed = () => done(null);
+      dialog.addEventListener('close', closed, { once: true });
+      $$('[data-ans]', dialog).forEach(b => b.onclick = () => { dialog.removeEventListener('close', closed); done(b.dataset.ans); });
+      $('h1', dialog).focus(); // not a button: a repeated Enter must not answer
+    });
+    if (!choice) { toast('You can answer later under Minifigures.'); break; }
+    answer = { a: q.a, b: q.b, answer: choice };
+  }
 }
 
 /* ---------- Settings ---------- */
@@ -667,7 +778,7 @@ async function pageSettings(isCurrent) {
       <button class="btn primary" id="upd">Update catalogue</button></section>
     <section><h2>Fan-made alternate builds</h2><p>With a free Rebrickable API key, a set’s Instructions tab also lists fan designs that use only that set’s parts. Create the key in your <a href="https://rebrickable.com/api/">Rebrickable account</a>. It is stored on this PC and sent only to Rebrickable.</p>
       <form class="row" id="kf"><input id="key" type="password" aria-label="Rebrickable API key" autocomplete="off" placeholder="${s.hasKey ? 'A key is saved' : 'API key'}" class="grow"><button class="btn primary">Save key</button>${s.hasKey ? '<button type="button" class="btn danger" id="delkey">Remove key</button>' : ''}</form></section>
-    <section><h2>Your data</h2><p>Your collection is saved on this PC. To back it up or move it to another PC, copy the file <code>collection.json</code> from this folder:</p><code>${esc(s.dataDir)}</code>
+    <section><h2>Your data</h2><p>Your collection, minifigure library and attached PDFs are saved on this PC. To back them up or move them to another PC, copy this folder:</p><code>${esc(s.dataDir)}</code>
       <p style="margin-top:14px">Downloaded catalogue and instructions, safe to delete:</p><code>${esc(s.cacheDir)}</code></section>
     <section><h2>About</h2><p style="margin-bottom:0">Set, part and minifigure data and images come from <a href="https://rebrickable.com/">Rebrickable</a>; instructions come from LEGO.com. LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this app.</p></section></div>`;
   const save = async k => {

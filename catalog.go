@@ -90,6 +90,8 @@ type Catalog struct {
 	elements   map[int32][]string // combo -> element ids
 	colorWords map[string]bool
 	variants   map[string][]string // "10497" -> ["10497-1"]
+	traits     map[string]figTraits
+	faceUses   map[string]int // face -> number of figures in the whole catalogue
 
 	invOf    map[string]int // set or fig number -> inventory id
 	invParts map[int][]invPart
@@ -351,6 +353,7 @@ func loadCatalog(dir string) (*Catalog, error) {
 		c.Date = fi.ModTime().UTC().Format("2006-01-02")
 	}
 	c.countRarity()
+	c.loadTraits()
 	return c, nil
 }
 

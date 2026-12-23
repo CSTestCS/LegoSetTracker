@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,12 +55,18 @@ func (a *App) handler(host string) http.Handler {
 	mux.HandleFunc("GET /api/set/alternates", a.hAlternates)
 	mux.HandleFunc("GET /api/parts", a.ready(a.hParts))
 	mux.HandleFunc("GET /api/part", a.ready(a.hPart))
-	mux.HandleFunc("GET /api/minifigs", a.ready(a.hMinifigs))
 	mux.HandleFunc("GET /api/minifig", a.ready(a.hMinifig))
 	mux.HandleFunc("GET /api/settings", a.hSettings)
 	mux.HandleFunc("POST /api/settings", a.hSaveSettings)
 	mux.HandleFunc("POST /api/pdf", a.hSavePDF)
-	mux.HandleFunc("GET /pdf/{id}", a.hPDF)
+	mux.HandleFunc("GET /pdf/{id}", a.servePDF(a.pdfDir()))
+	mux.HandleFunc("GET /api/set/pdfs", a.hAttached)
+	mux.HandleFunc("POST /api/set/pdfs", a.ready(a.hAttach))
+	mux.HandleFunc("POST /api/set/pdfs/remove", a.hDetach)
+	mux.HandleFunc("GET /pdf/attached/{id}", a.servePDF(a.attachDir()))
+	mux.HandleFunc("GET /api/characters", a.ready(a.hCharacters))
+	mux.HandleFunc("POST /api/characters/match", a.ready(a.hMatch))
+	mux.HandleFunc("POST /api/characters/edit", a.ready(a.hEditCharacter))
 	mux.HandleFunc("POST /api/open", a.hOpen)
 	mux.HandleFunc("GET /export/sets.csv", a.ready(a.hExportSets))
 	mux.HandleFunc("GET /export/parts.csv", a.ready(a.hExportParts))
@@ -234,13 +241,22 @@ func (a *App) hAddSets(w http.ResponseWriter, r *http.Request, c *Catalog, o *Ow
 			notFound = append(notFound, t)
 		}
 	}
+	newFigs := []string{} // figures that were not in the library before
 	if len(nums) > 0 {
-		if err := a.mutate(func() error { return a.coll.add(nums) }); err != nil {
+		var before *Owned
+		if err := a.mutate(func() error { before = a.owned; return a.coll.add(nums) }); err != nil {
 			fail(w, 500, "Your collection could not be saved: "+err.Error())
 			return
 		}
+		for _, n := range nums {
+			for f := range c.contents(n).Figs {
+				if _, had := before.Figs[f]; !had && !slices.Contains(newFigs, f) {
+					newFigs = append(newFigs, f)
+				}
+			}
+		}
 	}
-	reply(w, obj{"added": added, "notFound": notFound, "ambiguous": ambiguous})
+	reply(w, obj{"added": added, "notFound": notFound, "ambiguous": ambiguous, "newFigs": newFigs})
 }
 
 func (a *App) hQuantity(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned) {
@@ -574,28 +590,6 @@ func (a *App) hPart(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned
 	reply(w, res)
 }
 
-func (a *App) hMinifigs(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned) {
-	out := []obj{}
-	for f, us := range o.Figs {
-		j := c.figJSON(o, f)
-		n := 0
-		in := []obj{}
-		for _, u := range us {
-			n += u.N
-			s := o.Sets[u.Set]
-			sj := obj{"num": s.Num, "name": "", "n": u.N}
-			if x := c.Sets[s.Num]; x != nil {
-				sj["name"], sj["theme"] = x.Name, c.themeName(x.Theme)
-			}
-			in = append(in, sj)
-		}
-		j["qty"], j["in"] = n, in
-		out = append(out, j)
-	}
-	sort.Slice(out, func(i, k int) bool { return out[i]["num"].(string) < out[k]["num"].(string) })
-	reply(w, out)
-}
-
 func (a *App) hMinifig(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned) {
 	num := r.URL.Query().Get("num")
 	if c.Figs[num] == nil {
@@ -662,14 +656,16 @@ func (a *App) hSavePDF(w http.ResponseWriter, r *http.Request) {
 
 var rePDFID = regexp.MustCompile(`^[0-9a-f]{24}$`)
 
-func (a *App) hPDF(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if !rePDFID.MatchString(id) {
-		http.NotFound(w, r)
-		return
+func (a *App) servePDF(dir string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !rePDFID.MatchString(id) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		http.ServeFile(w, r, filepath.Join(dir, id+".pdf"))
 	}
-	w.Header().Set("Content-Type", "application/pdf")
-	http.ServeFile(w, r, filepath.Join(a.pdfDir(), id+".pdf"))
 }
 
 func (a *App) hOpen(w http.ResponseWriter, r *http.Request) {
