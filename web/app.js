@@ -35,8 +35,9 @@ function toast(msg) {
 }
 
 // Rebrickable serves resized copies of its images; other hosts are used as is.
+// Size 0 is the original.
 const thumb = (u, size = 250) =>
-  u.startsWith('https://cdn.rebrickable.com/media/') && !u.includes('/thumbs/')
+  size && u.startsWith('https://cdn.rebrickable.com/media/') && !u.includes('/thumbs/')
     ? u.replace('/media/', '/media/thumbs/') + `/${size}x${size}p.${u.split('.').pop()}` : u;
 
 const image = (u, cls, size) => u
@@ -55,7 +56,7 @@ document.addEventListener('error', e => {
 
 const swatch = c => `<span class="sw${c.trans ? ' t' : ''}" style="background:#${esc(c.rgb)}"></span>`;
 // Offline there are no pictures of single parts, so their color is shown instead.
-const partImage = (p, cls, size) => offline ? `<div class="${cls}" style="background:#${esc(p.color.rgb)}"></div>` : image(p.img, cls, size);
+const partImage = (p, cls, size) => offline ? `<div class="${cls} flat" style="background:#${esc(p.color.rgb)}"></div>` : image(p.img, cls, size);
 const setHref = n => `#/set/${enc(n)}`;
 
 // External links open in the user's own browser, never inside the app window.
@@ -103,8 +104,8 @@ const inSets = list => list.length ? `<table><thead><tr><th>Your set</th><th>The
 async function showPart(part, color) {
   let p;
   try { p = await api(`/api/part?part=${enc(part)}&color=${enc(color)}`); } catch (e) { return toast(e.message); }
-  openDialog(`<div class="row" style="align-items:flex-start;gap:22px;flex-wrap:nowrap">${partImage(p, 'shot', 400)}
-    <div class="grow"><h1>${esc(p.name)}</h1>
+  openDialog(`<div class="look">${partImage(p, 'big', 0)}
+    <div><div class="row top-row"><h1 class="grow">${esc(p.name)}</h1><button class="btn" data-close>Close</button></div>
       <dl class="facts">
         <dt>Color</dt><dd>${swatch(p.color)}${esc(p.color.name)}</dd>
         <dt>Part number</dt><dd>${esc(p.part)}</dd>
@@ -113,24 +114,23 @@ async function showPart(part, color) {
         ${p.size ? `<dt>Size</dt><dd>${esc(p.size)}${/mm|long/.test(p.size) ? '' : ' studs'}</dd>` : ''}
         <dt>You own</dt><dd>${plural(p.qty, 'piece')}${p.spare ? ` + ${plural(p.spare, 'spare')}` : ''}${p.fig ? ` <span class="dim">(${num(p.fig)} in minifigures)</span>` : ''}</dd>
         <dt>Rarity</dt><dd>In ${plural(p.sets, 'LEGO set')} in this color, ${num(p.moldSets)} in any color</dd>
-      </dl></div><button class="btn" data-close aria-label="Close">Close</button></div>
+      </dl>
     <h2>Your sets with this part</h2>${inSets(p.in)}
     ${p.others.length ? `<h2>Other colors</h2><div class="chips scroll" style="max-width:none">${p.others.map(o =>
       `<button class="chip${o.qty ? '' : ' soft'}" data-other="${o.color.id}">${swatch(o.color)}${esc(o.color.name)}${o.qty ? `: own ${num(o.qty)}` : ''}</button>`).join('')}</div>` : ''}
-    <p style="margin-top:18px"><a href="https://rebrickable.com/parts/${enc(p.part)}/">View on Rebrickable</a></p>`);
+    <p style="margin-top:18px"><a href="https://rebrickable.com/parts/${enc(p.part)}/">View on Rebrickable</a></p></div></div>`);
   $$('[data-other]', dialog).forEach(b => b.onclick = () => showPart(part, b.dataset.other));
 }
 
 async function showFig(id) {
   let f;
   try { f = await api('/api/minifig?num=' + enc(id)); } catch (e) { return toast(e.message); }
-  openDialog(`<div class="row" style="align-items:flex-start;gap:22px;flex-wrap:nowrap">${image(f.img, 'shot', 400)}
-    <div class="grow"><h1>${esc(f.name)}</h1>
+  openDialog(`<div class="look">${image(f.img, 'big', 0)}
+    <div><div class="row top-row"><h1 class="grow">${esc(f.name)}</h1><button class="btn" data-close>Close</button></div>
       <dl class="facts"><dt>Number</dt><dd>${esc(f.num)}</dd><dt>You own</dt><dd>${num(f.qty)}</dd>
-      <dt>Rarity</dt><dd>In ${plural(f.sets, 'LEGO set')}</dd></dl></div>
-      <button class="btn" data-close>Close</button></div>
+      <dt>Rarity</dt><dd>In ${plural(f.sets, 'LEGO set')}</dd></dl>
     <h2>Your sets with this minifigure</h2>${inSets(f.in)}
-    <h2>Parts</h2>${partTable(f.parts, { shared: false })}`);
+    <h2>Parts</h2>${partTable(f.parts, { shared: false })}</div></div>`);
 }
 
 /* ---------- Shared part table (set page, minifigures) ---------- */
@@ -362,7 +362,7 @@ async function pageSet(isCurrent, id) {
   const pieces = s.parts.reduce((a, p) => a + p.qty, 0), figs = s.figs.reduce((a, f) => a + f.qty, 0);
   const tabs = [['parts', `Parts (${num(pieces)})`], ['figs', `Minifigures (${num(figs)})`], ['inst', 'Instructions']];
   main.innerHTML = `<div class="wrap"><a href="#/sets">All sets</a>
-    <div class="hero">${image(s.img, 'shot', 400)}<div><span class="dim">${setNums(s)}</span><h1>${esc(s.name)}</h1>
+    <div class="hero">${image(s.img, 'big', 0)}<div><span class="dim">${setNums(s)}</span><h1>${esc(s.name)}</h1>
       <dl class="facts"><dt>Released</dt><dd>${s.year}</dd><dt>Theme</dt><dd>${esc(s.theme)}</dd><dt>Pieces</dt><dd>${num(s.numParts)}</dd>
       ${s.price ? `<dt>Used price</dt><dd>${s.price.kind ? `${usd(s.price.low)}, ${PRICE_KINDS[s.price.kind]}` : 'None for sale'}${s.price.item ? ` on <a href="https://www.brickowl.com/boid/${enc(s.price.item)}">Brick Owl</a>` : ' on Brick Owl'}</dd>` : ''}
       ${s.subsets.length ? `<dt>Includes</dt><dd>${s.subsets.map(x => `<a href="${setHref(x.num)}">${esc(x.num)} ${esc(x.name)}</a>${x.qty > 1 ? ` ×${x.qty}` : ''}`).join('<br>')}</dd>` : ''}</dl>
@@ -500,7 +500,7 @@ function tabParts(el, s) {
 }
 
 function tabFigs(el, s) {
-  el.innerHTML = s.figs.length ? s.figs.map(f => `<details class="fig"><summary>${image(f.img, 'pic')}
+  el.innerHTML = s.figs.length ? s.figs.map(f => `<details class="fig"><summary>${image(f.img, 'pic', 400)}
     <span class="grow"><strong>${esc(f.name)}</strong>${f.qty > 1 ? ` <span class="badge">×${f.qty}</span>` : ''}<br><span class="dim">${esc(f.num)} · ${plural(f.numParts, 'part')} · in ${plural(f.sets, 'LEGO set')}</span></span>
     <span>${f.shared.length ? `<span class="dim">Also in your sets</span><span class="chips">${chipList(f.shared, ([n, q]) => setChip(n, q))}</span>` : '<span class="dim">Only this set</span>'}</span></summary>
     ${s.check() ? `<div class="row" style="padding:0 14px 10px"><button class="btn" data-figall="${esc(f.num)}">${f.qty > 1 ? `Mark all ${f.qty} figures as found` : "Mark whole figure as found"}</button></div>` : ''}${partTable(f.parts, { check: s.check() })}</details>`).join('')
@@ -737,7 +737,7 @@ async function pageMinifigs(isCurrent) {
     ${d.open ? `<button class="btn" id="review">Compare possible matches (${num(d.open)})</button>` : ''}
     <input type="search" id="fq" placeholder="Filter by name, set or theme" aria-label="Filter minifigures" style="width:230px" value="${esc(libView.q)}">
     <label class="row" style="gap:8px">Sort by <select id="fs">${options([['name', 'Name'], ['rare', 'Rarest first'], ['qty', 'Most owned'], ['set', 'Set number']], libView.sort)}</select></label>` : ''}</div>
-    <div class="grid" id="figs"></div></div>`;
+    <div class="grid tall" id="figs"></div></div>`;
   if (!d.characters.length) { $('#figs').outerHTML = '<div class="empty"><h2>No minifigures yet</h2><p><a href="#/sets">Add a set</a> and its minifigures appear here.</p></div>'; return; }
   const setsOf = figs => [...new Map(figs.flatMap(f => f.in).map(s => [s.num, s])).values()];
   const items = {
@@ -751,7 +751,7 @@ async function pageMinifigs(isCurrent) {
     const list = items[libView.by].filter(f => { const h = `${f.name} ${f.text} ${f.in.map(s => `${s.num} ${s.name} ${s.theme}`).join(' ')}`.toLowerCase(); return words.every(w => h.includes(w)); }).sort(cmp);
     $$('[data-by]').forEach(b => b.setAttribute('aria-pressed', b.dataset.by === libView.by));
     $('#fn').textContent = `${plural(list.length, chars ? 'character' : 'different figure')}, ${plural(list.reduce((a, f) => a + f.qty, 0), 'minifigure')}`;
-    $('#figs').innerHTML = list.map(f => `<button class="card" ${chars ? `data-char="${esc(f.id)}"` : `data-fig="${esc(f.num)}"`}>${image(f.img, 'shot')}<span class="body"><strong>${esc(f.name)}</strong>
+    $('#figs').innerHTML = list.map(f => `<button class="card" ${chars ? `data-char="${esc(f.id)}"` : `data-fig="${esc(f.num)}"`}>${image(f.img, 'shot', 400)}<span class="body"><strong>${esc(f.name)}</strong>
       <span class="dim">${esc(f.in.slice(0, 4).map(s => s.num).join(', '))}${f.in.length > 4 ? ` +${f.in.length - 4} more` : ''}</span>
       <span class="row" style="margin-top:auto;padding-top:6px;gap:8px"><span class="dim">${chars && f.figs.length > 1 ? `${f.figs.length} versions` : `In ${plural(f.sets, 'LEGO set')}`}</span>${f.qty > 1 ? `<span class="badge">×${f.qty}</span>` : ''}</span></span></button>`).join('') || '<p class="dim">No minifigures match.</p>';
   };
@@ -767,12 +767,22 @@ const figSets = f => f.in.map(s => `<li>${image(s.img, 'mini')}<span><strong>${e
 
 function showCharacter(c, all) {
   const others = all.filter(x => x.id !== c.id).sort((a, b) => a.name.localeCompare(b.name));
-  openDialog(`<div class="row"><form class="row grow" id="cn" style="flex-wrap:nowrap"><input value="${esc(c.name)}" aria-label="Character name" class="grow" style="font-size:18px;font-weight:600"><button class="btn">Save name</button></form>
+  openDialog(`<div class="look"><figure id="shown"></figure><div><div class="row"><form class="row grow" id="cn" style="flex-wrap:nowrap"><input value="${esc(c.name)}" aria-label="Character name" class="grow" style="font-size:18px;font-weight:600"><button class="btn">Save name</button></form>
       <button class="btn" data-close>Close</button></div>
     <h2>${plural(c.figs.length, 'version')} in your sets</h2>
-    ${c.figs.map(f => `<div class="version">${image(f.img, 'pic')}<div class="grow"><button class="pname" data-fig="${esc(f.num)}">${esc(f.name)}</button><div class="dim">${esc(f.num)} · own ${num(f.qty)}</div>
+    ${c.figs.map(f => `<div class="version"><button class="pick-pic" data-view="${esc(f.num)}" aria-label="Show ${esc(f.name)} large">${image(f.img, 'pic', 400)}</button><div class="grow"><button class="pname" data-fig="${esc(f.num)}">${esc(f.name)}</button><div class="dim">${esc(f.num)} · own ${num(f.qty)}</div>
       <ul class="setlist">${figSets(f)}</ul></div>${c.figs.length > 1 ? `<button class="btn" data-split="${esc(f.num)}">Not this character</button>` : ''}</div>`).join('')}
-    ${others.length ? `<h2>Same character as</h2><form class="row" id="cm"><select class="grow" aria-label="Other character" style="min-width:0">${options(others.map(o => [o.id, `${esc(o.name)} (${esc(o.figs[0].in[0].num)})`]), '')}</select><button class="btn">Combine</button></form>` : ''}`);
+    ${others.length ? `<h2>Same character as</h2><form class="row" id="cm"><select class="grow" aria-label="Other character" style="min-width:0">${options(others.map(o => [o.id, `${esc(o.name)} (${esc(o.figs[0].in[0].num)})`]), '')}</select><button class="btn">Combine</button></form>` : ''}</div></div>`);
+  // The large picture shows the version whose small picture was clicked last.
+  const view = f => {
+    $('#shown').innerHTML = `${image(f.img, 'big', 0)}<figcaption class="dim">${esc(f.name)}</figcaption>`;
+    $$('[data-view]', dialog).forEach(b => b.setAttribute('aria-pressed', b.dataset.view === f.num));
+  };
+  view(c.figs.find(f => f.img) || c.figs[0]);
+  $$('[data-view]', dialog).forEach(b => b.onclick = () => {
+    view(c.figs.find(f => f.num === b.dataset.view));
+    if (innerWidth <= 760) dialog.scrollTop = 0; // there the picture is above the list
+  });
   const edit = async (data, msg) => {
     try { await api('/api/characters/edit', { fig: c.id, ...data }); } catch (e) { return toast(e.message); }
     dialog.close();

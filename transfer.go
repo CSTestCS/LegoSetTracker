@@ -77,7 +77,7 @@ func smallPicture(u string) string {
 	if !strings.HasPrefix(u, media) || strings.Contains(u, "/thumbs/") {
 		return u
 	}
-	return media + "thumbs/" + u[len(media):] + "/400x400p." + u[strings.LastIndexByte(u, '.')+1:]
+	return media + "thumbs/" + u[len(media):] + "/800x800p." + u[strings.LastIndexByte(u, '.')+1:]
 }
 
 func fetchPicture(ctx context.Context, u string) ([]byte, error) {

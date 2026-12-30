@@ -67,7 +67,7 @@ func TestExportImport(t *testing.T) {
 	var asked string
 	a.fetchPic = func(_ context.Context, u string) ([]byte, error) { asked = u; return []byte(pngHead), nil }
 	code, file := ask("GET", "/export/all?pictures=1", nil)
-	if code != 200 || asked != "https://cdn.rebrickable.com/media/thumbs/sets/100-1.jpg/400x400p.jpg" {
+	if code != 200 || asked != "https://cdn.rebrickable.com/media/thumbs/sets/100-1.jpg/800x800p.jpg" {
 		t.Fatal(code, asked)
 	}
 
