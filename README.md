@@ -118,6 +118,7 @@ go run . -serve 127.0.0.1:8321 -data ./dist/dev
 | `window_windows.go` | The app window (WebView2) |
 | `android.go`, `android/` | Library and window of the Android app |
 | `web/` | The interface |
+| `third_party/go-webview2/` | The window library, with a fix described in `webviewloader/module.go` |
 
 Set, part and minifigure data and images are from
 [Rebrickable](https://rebrickable.com/). LEGO® is a trademark of the LEGO Group,
