@@ -50,7 +50,7 @@ func fixtureCatalog(t *testing.T) *Catalog {
 			t.Fatal(err)
 		}
 	}
-	c, err := loadCatalog(dir)
+	c, err := loadCatalog(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestFirstRunAndHTTP(t *testing.T) {
 	if _, m = call("GET", "/api/status", "", false); m["ready"] != true || m["error"] == "" {
 		t.Errorf("a failed update must keep the old catalogue: %v", m)
 	}
-	if _, err := loadCatalog(app.catalogDir()); err != nil {
+	if _, err := loadCatalog(app.catalogFS()); err != nil {
 		t.Error(err)
 	}
 }

@@ -22,6 +22,9 @@ async function api(path, data) {
   return body;
 }
 
+// The phone version works without the internet; this is known once it has started.
+let offline = false;
+
 let toastTimer;
 function toast(msg) {
   const t = $('#toast');
@@ -37,13 +40,13 @@ const thumb = (u, size = 250) =>
     ? u.replace('/media/', '/media/thumbs/') + `/${size}x${size}p.${u.split('.').pop()}` : u;
 
 const image = (u, cls, size) => u
-  ? `<img class="${cls}" loading="lazy" alt="" src="${esc(thumb(u, size))}" data-full="${esc(u)}">`
+  ? offline ? `<img class="${cls}" loading="lazy" alt="" src="/pic?u=${enc(u)}">` : `<img class="${cls}" loading="lazy" alt="" src="${esc(thumb(u, size))}" data-full="${esc(u)}">`
   : `<div class="${cls} noimg">No image</div>`;
 
 document.addEventListener('error', e => {
   const i = e.target;
-  if (i.tagName !== 'IMG' || !i.dataset.full) return;
-  if (i.src !== i.dataset.full) { i.src = i.dataset.full; return; }
+  if (i.tagName !== 'IMG' || !(i.dataset.full || offline)) return;
+  if (!offline && i.src !== i.dataset.full) { i.src = i.dataset.full; return; }
   const d = document.createElement('div');
   d.className = i.className + ' noimg';
   d.textContent = 'No image';
@@ -51,6 +54,8 @@ document.addEventListener('error', e => {
 }, true);
 
 const swatch = c => `<span class="sw${c.trans ? ' t' : ''}" style="background:#${esc(c.rgb)}"></span>`;
+// Offline there are no pictures of single parts, so their color is shown instead.
+const partImage = (p, cls, size) => offline ? `<div class="${cls}" style="background:#${esc(p.color.rgb)}"></div>` : image(p.img, cls, size);
 const setHref = n => `#/set/${enc(n)}`;
 
 // External links open in the user's own browser, never inside the app window.
@@ -58,6 +63,7 @@ document.addEventListener('click', e => {
   const a = e.target.closest('a[href^="https:"]');
   if (a) {
     e.preventDefault();
+    if (window.Android) return Android.open(a.href);
     api('/api/open', { url: a.href }).catch(err => toast(err.message));
     return;
   }
@@ -97,7 +103,7 @@ const inSets = list => list.length ? `<table><thead><tr><th>Your set</th><th>The
 async function showPart(part, color) {
   let p;
   try { p = await api(`/api/part?part=${enc(part)}&color=${enc(color)}`); } catch (e) { return toast(e.message); }
-  openDialog(`<div class="row" style="align-items:flex-start;gap:22px;flex-wrap:nowrap">${image(p.img, 'shot', 400)}
+  openDialog(`<div class="row" style="align-items:flex-start;gap:22px;flex-wrap:nowrap">${partImage(p, 'shot', 400)}
     <div class="grow"><h1>${esc(p.name)}</h1>
       <dl class="facts">
         <dt>Color</dt><dd>${swatch(p.color)}${esc(p.color.name)}</dd>
@@ -151,7 +157,7 @@ const sharing = p => {
   return same || other ? same + other : '<span class="dim">Only this set</span>';
 };
 
-const partCells = p => `<td style="width:72px">${image(p.img, 'pic')}</td>
+const partCells = p => `<td style="width:72px">${partImage(p, 'pic')}</td>
   <td><button class="pname">${esc(p.name)}</button><div class="dim">${esc(p.part)}</div></td>
   <td style="white-space:nowrap">${swatch(p.color)}${esc(p.color.name)}</td>`;
 
@@ -179,7 +185,7 @@ function partTable(parts, { shared = true, group = '', check = null } = {}) {
     }
     return h + partRowHTML(p, shared, check);
   }).join('');
-  return `<table><thead><tr><th></th><th>Part</th><th>Color</th><th class="r">Quantity</th>${check ? '<th>Found</th>' : ''}${shared ? '<th>Also in your sets</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table class="set-parts"><thead><tr><th></th><th>Part</th><th>Color</th><th class="r">Quantity</th>${check ? '<th>Found</th>' : ''}${shared ? '<th>Also in your sets</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 /* ---------- Sets ---------- */
@@ -208,11 +214,12 @@ async function pageSets(isCurrent) {
       </select></label><label class="row" style="gap:8px">Status <select id="st">${options([['', 'Any'], ...STATUSES], state.setStatus)}</select></label>
       <span class="grow"></span><a class="btn" href="/export/sets.csv" download>Export CSV</a></div>
     <div class="grid" id="grid"></div>`
-    : `<div class="empty"><h2>Add your first set</h2><p>Type the number printed on the box or instructions. You can paste several numbers at once. Collectible minifigures work too: col03-12.</p></div>`}
+    : `<div class="empty"><h2>Add your first set</h2><p>Type the number printed on the box or instructions. You can paste several numbers at once. Collectible minifigures work too: col03-12.</p>
+      <p style="margin-top:14px">Already have a list on another device? <a href="#/settings">Import it in Settings</a>.</p></div>`}
   </div>`;
   setupAdd();
-  if (!d.sets.length) return $('#setno').focus();
-  showValue(isCurrent);
+  if (!d.sets.length) return offline || $('#setno').focus();
+  if (!offline) showValue(isCurrent);
 
   const draw = () => {
     const q = state.setFilter.toLowerCase();
@@ -291,7 +298,7 @@ function setupAdd() {
     if (r.ambiguous.length) return askSame(r.newFigs.concat(await choose(r)));
     if (r.notFound.length) toast(`${r.added.length ? `Added ${plural(r.added.length, 'set')}. ` : ''}No set found for: ${r.notFound.join(', ')}`);
     await askSame(r.newFigs);
-    $('#setno')?.focus();
+    if (!offline) $('#setno')?.focus(); // on a phone this would open the keyboard
   };
   form.onsubmit = e => { e.preventDefault(); add(sel >= 0 ? $$('.pick', box)[sel].dataset.num : input.value); };
   input.oninput = () => {
@@ -527,8 +534,8 @@ async function attach(s, kind, files) {
 
 async function tabInstructions(el, s) {
   const base = s.num.replace(/-\d+$/, '');
-  el.innerHTML = `<h2>Building instructions</h2><div id="offi"><p class="dim" style="margin:10px 0 26px">Looking on LEGO.com…</p></div>
-    <h2>Alternate builds</h2><div id="alts"><p class="dim" style="margin:10px 0">Looking for alternate builds…</p></div>`;
+  el.innerHTML = `<h2>Building instructions</h2><div id="offi"><p class="dim" style="margin:10px 0 26px">${offline ? '' : 'Looking on LEGO.com…'}</p></div>
+    <h2>Alternate builds</h2><div id="alts"><p class="dim" style="margin:10px 0">${offline ? '' : 'Looking for alternate builds…'}</p></div>`;
   const offi = $('#offi', el), alts = $('#alts', el);
   const link = (u, t) => `<a class="btn" href="${u}">${t}</a>`;
   const community = `${link(`https://rebrickable.com/sets/${enc(s.num)}/#alt_builds`, 'Alternate builds on Rebrickable')}`;
@@ -542,8 +549,8 @@ async function tabInstructions(el, s) {
     link(`https://rebrickable.com/sets/${enc(s.num)}/`, 'Rebrickable')].join('');
 
   const [ins, fan, own] = await Promise.all([
-    api('/api/set/instructions?num=' + enc(s.num)).catch(e => ({ error: e.message, booklets: [] })),
-    api('/api/set/alternates?num=' + enc(s.num)).catch(e => ({ error: e.message, builds: [] })),
+    offline ? { booklets: [] } : api('/api/set/instructions?num=' + enc(s.num)).catch(e => ({ error: e.message, booklets: [] })),
+    offline ? { builds: [] } : api('/api/set/alternates?num=' + enc(s.num)).catch(e => ({ error: e.message, builds: [] })),
     api('/api/set/pdfs?num=' + enc(s.num)).catch(e => { toast(e.message); return []; }),
   ]);
   if (!offi.isConnected) return;
@@ -555,7 +562,7 @@ async function tabInstructions(el, s) {
 
   offi.innerHTML = (ins.warning ? `<p class="note" style="margin-top:10px">Showing the saved list: ${esc(ins.warning)}.</p>` : '') + (mains.length
     ? `<div class="books">${mains.map(bookCard).join('')}${mine('main')}</div><p style="margin:-10px 0 26px">${picker('main')}</p>`
-    : `${mine('main') ? `<div class="books">${mine('main')}</div>` : ''}<div class="note${ins.error ? ' bad' : ''}" style="margin:10px 0 26px"><p>${ins.error ? `The booklets could not be loaded: ${esc(ins.error)}.` : 'LEGO.com has no instructions for this set, which is common for older sets. WorldBricks keeps scans of them: open the list and look for ' + esc(base) + '. Its name there can differ. Download the PDF and attach it here to open it in the app.'}</p>
+    : `${mine('main') ? `<div class="books">${mine('main')}</div>` : ''}<div class="note${ins.error ? ' bad' : ''}" style="margin:10px 0 26px"><p>${ins.error ? `The booklets could not be loaded: ${esc(ins.error)}.` : offline ? 'This app works without the internet. Attach a PDF saved on this phone to keep it with the set. The links open your web browser.' : 'LEGO.com has no instructions for this set, which is common for older sets. WorldBricks keeps scans of them: open the list and look for ' + esc(base) + '. Its name there can differ. Download the PDF and attach it here to open it in the app.'}</p>
        <div class="row" style="margin-top:10px">${ins.error ? '<button class="btn" id="again">Try again</button>' : ''}${archive}${picker('main')}</div></div>`);
   if ($('#again', el)) $('#again', el).onclick = () => tabInstructions(el, s);
 
@@ -565,10 +572,11 @@ async function tabInstructions(el, s) {
     ${fan.builds.length ? `<p class="dim">Fan designs using only this set’s parts</p><div class="books">${fan.builds.map(b => `<a class="card" href="${esc(/^https:/.test(b.moc_url) ? b.moc_url : 'https://rebrickable.com/')}">${image(b.moc_img_url, 'shot')}
       <span class="body"><strong>${esc(b.name)}</strong><span class="dim">by ${esc(b.designer_name)}</span><span class="dim">${plural(b.num_parts, 'piece')}</span></span></a>`).join('')}</div>` : ''}
     ${fan.error ? `<p class="note bad" style="margin:10px 0">Fan designs could not be loaded: ${esc(fan.error)}.</p>` : ''}
-    ${!alt.length && !mine('alt') && !fan.builds.length && !fan.error && !fan.needsKey ? '<p class="dim" style="margin:10px 0">No alternate builds found.</p>' : ''}
+    ${!alt.length && !mine('alt') && !fan.builds.length && !fan.error && !fan.needsKey && !offline ? '<p class="dim" style="margin:10px 0">No alternate builds found.</p>' : ''}
     <div class="row" style="margin-top:10px">${community}${picker('alt')}${fan.needsKey ? '<span class="dim">To list fan designs here, add a free Rebrickable key in <a href="#/settings">Settings</a>.</span>' : ''}</div>`;
 
   const view = (title, path, online) => {
+    if (window.Android) return Android.pdf(path.split('/').pop(), title);
     const keep = [...el.childNodes];
     el.replaceChildren();
     el.insertAdjacentHTML('beforeend', `<div class="row"><button class="btn" id="back">Back to booklets</button><h2 class="grow">${esc(title)}</h2>
@@ -621,7 +629,7 @@ const options = (list, cur) => list.map(([v, l]) => `<option value="${v}"${v ===
 async function pageParts(isCurrent) {
   const COLS = [['name', 'Part'], ['color', 'Color'], ['category', 'Category'], ['size', 'Size'], ['qty', 'Owned'], ['owned', 'My sets'], ['rarity', 'LEGO sets']], TIP = { qty: 'Pieces you own', owned: 'How many of your sets contain it', rarity: 'How many of all LEGO sets ever made contain it' };
   main.innerHTML = `<div class="wrap split"><aside class="filters">
-    <div class="row"><h2 class="grow">Filters</h2><button class="link" id="clear">Clear all</button></div>
+    <div class="row"><h2 class="grow"><button class="folder" id="fold" aria-expanded="false">Filters</button></h2><button class="link" id="clear">Clear all</button></div>
     <fieldset><legend>Size in studs</legend>
       ${[['W', 'Width'], ['L', 'Length'], ['H', 'Height']].map(([k, l]) => `<div class="range"><span>${l}</span><input data-f="min${k}" placeholder="min" aria-label="Minimum ${l}"><input data-f="max${k}" placeholder="max" aria-label="Maximum ${l}"></div>`).join('')}
       <span class="dim">Height is in bricks; a plate is 1/3.</span></fieldset>
@@ -711,6 +719,7 @@ async function pageParts(isCurrent) {
     // Not every column direction has an entry in the menu; it then shows none.
     load(false);
   });
+  $('#fold').onclick = e => e.target.setAttribute('aria-expanded', $('.filters').classList.toggle('open')); // only folds on narrow screens
   $('#clear').onclick = () => { const s = pf.scope; pf = blank(); pf.scope = s; pageParts(isCurrent); };
   scopes();
   await load(false);
@@ -810,21 +819,81 @@ async function askSame(figs) {
   }
 }
 
+/* ---------- Import ---------- */
+
+async function sendFile(f, mode) {
+  const r = await fetch('/api/import?mode=' + mode, { method: 'POST', headers: { 'X-App': '1' }, body: f });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || 'The file could not be read.');
+  return body;
+}
+
+async function importFile(f) {
+  let x;
+  toast('Reading the file…');
+  try { x = await sendFile(f, 'check'); } catch (e) { return toast(e.message); }
+  $('#toast').classList.remove('on');
+  const when = x.exported ? new Date(x.exported) : null;
+  openDialog(`<h2 style="margin-top:0">Import this list?</h2>
+    <dl class="facts">${when && !isNaN(when) ? `<dt>Exported</dt><dd>${esc(when.toLocaleString())}</dd>` : ''}
+      <dt>Sets</dt><dd>${num(x.sets)}${x.copies !== x.sets ? ` (${num(x.copies)} copies)` : ''}</dd>
+      <dt>Minifigure characters</dt><dd>${x.characters ? `${num(x.characters)} combined or named` : 'None combined or named'}</dd>
+      ${offline ? `<dt>Pictures</dt><dd>${num(x.pictures)}</dd>` : ''}</dl>
+    ${x.unknown ? `<p class="note" style="margin-top:12px">${plural(x.unknown, 'set is', 'sets are')} not in this app’s parts catalogue. ${x.unknown === 1 ? 'It is' : 'They are'} kept in the list, but ${x.unknown === 1 ? 'its' : 'their'} parts are only known after a catalogue update.</p>` : ''}
+    ${x.have ? `<p style="margin-top:14px"><strong>Add missing</strong> adds ${x.new ? `the ${plural(x.new, 'set')} you do not have here` : 'no sets, because you have them all'}. Your ${plural(x.have, 'set')} here and their found pieces stay as they are.</p>
+      <p style="margin-top:8px"><strong>Replace everything</strong> makes this list the same as the file. You can undo it in Settings.</p>` : ''}
+    <div class="actions" style="flex-wrap:wrap"><button class="btn" data-close>Cancel</button>${x.have ? '<button class="btn danger" data-mode="replace">Replace everything</button><button class="btn primary" data-mode="add">Add missing</button>' : '<button class="btn primary" data-mode="replace">Import</button>'}</div>`);
+  const mode = await new Promise(done => {
+    const closed = () => done(null);
+    dialog.addEventListener('close', closed, { once: true });
+    $$('[data-mode]', dialog).forEach(b => b.onclick = () => { dialog.removeEventListener('close', closed); done(b.dataset.mode); });
+  });
+  if (!mode) return;
+  $$('button', dialog).forEach(b => { b.disabled = true; });
+  let r;
+  try { r = await sendFile(f, mode); } catch (e) { dialog.close(); return toast(e.message); }
+  dialog.close();
+  toast(mode === 'add' ? (r.new ? `Added ${plural(r.new, 'set')}` : 'No new sets to add') : `Imported ${plural(r.sets, 'set')}`);
+  if (location.hash === '#/sets') await route(); else location.hash = '#/sets';
+  if (mode === 'add') await askSame(r.newFigs);
+}
+
 /* ---------- Settings ---------- */
 
 async function pageSettings(isCurrent) {
   const [st, s] = await Promise.all([api('/api/status'), api('/api/settings')]);
   if (!isCurrent()) return;
   main.innerHTML = `<div class="wrap settings"><h1>Settings</h1>
-    <section><h2>Parts catalogue</h2><p>Dated ${esc(st.date)}, with ${num(st.sets)} sets, ${num(st.parts)} parts and ${num(st.minifigs)} minifigures. Update it when a new set is not found. The download is about 20 MB.</p>
-      <button class="btn primary" id="upd">Update catalogue</button></section>
-    <section><h2>Fan-made alternate builds</h2><p>With a free Rebrickable API key, a set’s Instructions tab also lists fan designs that use only that set’s parts. Create the key in your <a href="https://rebrickable.com/api/">Rebrickable account</a>. It is stored on this PC and sent only to Rebrickable.</p>
+    <section><h2>Parts catalogue</h2><p>Dated ${esc(st.date)}, with ${num(st.sets)} sets, ${num(st.parts)} parts and ${num(st.minifigs)} minifigures. ${offline ? 'It is part of this app, so sets released later need a newer version of the app.</p></section>' : `Update it when a new set is not found. The download is about 20 MB.</p>
+      <button class="btn primary" id="upd">Update catalogue</button></section>`}
+    ${offline ? '' : `<section><h2>Fan-made alternate builds</h2><p>With a free Rebrickable API key, a set’s Instructions tab also lists fan designs that use only that set’s parts. Create the key in your <a href="https://rebrickable.com/api/">Rebrickable account</a>. It is stored on this PC and sent only to Rebrickable.</p>
       <form class="row" id="kf"><input id="key" type="password" aria-label="Rebrickable API key" autocomplete="off" placeholder="${s.hasKey ? 'A key is saved' : 'API key'}" class="grow"><button class="btn primary">Save key</button>${s.hasKey ? '<button type="button" class="btn danger" id="delkey">Remove key</button>' : ''}</form></section>
     <section><h2>Prices</h2><p>With a Brick Owl API key, the Sets page shows what your sets are worth used. Brick Owl is a LEGO marketplace. An ordinary account is enough: sign in, then create a key on its <a href="https://www.brickowl.com/user/api_keys">API keys page</a>. The key only needs to read the catalog. It is stored on this PC and sent only to Brick Owl.</p>
-      <form class="row" id="bf"><input id="owl" type="password" aria-label="Brick Owl API key" autocomplete="off" placeholder="${s.hasBrickOwl ? 'A key is saved' : 'API key'}" class="grow"><button class="btn primary">Check and save</button>${s.hasBrickOwl ? '<button type="button" class="btn danger" id="delowl">Remove key</button>' : ''}</form></section>
-    <section><h2>Your data</h2><p>Your collection, minifigure library and attached PDFs are saved on this PC. To back them up or move them to another PC, copy this folder:</p><code>${esc(s.dataDir)}</code>
-      <p style="margin-top:14px">Downloaded catalogue and instructions, safe to delete:</p><code>${esc(s.cacheDir)}</code></section>
-    <section><h2>About</h2><p style="margin-bottom:0">Set, part and minifigure data and images come from <a href="https://rebrickable.com/">Rebrickable</a>; instructions come from LEGO.com. Prices come from <a href="https://www.brickowl.com/">Brick Owl</a>, converted with the European Central Bank’s rates where needed. LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this app.</p></section></div>`;
+      <form class="row" id="bf"><input id="owl" type="password" aria-label="Brick Owl API key" autocomplete="off" placeholder="${s.hasBrickOwl ? 'A key is saved' : 'API key'}" class="grow"><button class="btn primary">Check and save</button>${s.hasBrickOwl ? '<button type="button" class="btn danger" id="delowl">Remove key</button>' : ''}</form></section>`}
+    <section><h2>Move or back up your list</h2><p>An export is one file with your sets, their status and found pieces, and your minifigure characters. Import it in this app on another ${offline ? 'phone or PC' : 'PC or phone'}. Attached PDFs are not included.</p>
+      ${offline ? '' : '<label class="row" style="gap:8px;margin-bottom:12px;flex-wrap:nowrap"><input type="checkbox" id="wpic" checked> <span>Include pictures of my sets and minifigures for the phone app, which cannot download them. A large list takes a few minutes.</span></label>'}
+      <div class="row"><a class="btn primary" id="exp">Export</a><label class="btn file">Import<input type="file" accept="${offline ? '*/*' : '.zip,application/zip'}" id="imp"></label>
+      ${s.undo ? '<button class="btn" id="undo">Undo last import</button>' : ''}</div></section>
+    ${offline ? '' : `<section><h2>Your data</h2><p>Your collection, minifigure library and attached PDFs are saved on this PC. To back up everything, copy this folder:</p><code>${esc(s.dataDir)}</code>
+      <p style="margin-top:14px">Downloaded catalogue and instructions, safe to delete:</p><code>${esc(s.cacheDir)}</code></section>`}
+    <section><h2>About</h2><p style="margin-bottom:0">Set, part and minifigure data and images come from <a href="https://rebrickable.com/">Rebrickable</a>${offline ? '. This app has no internet access.' : '; instructions come from LEGO.com. Prices come from <a href="https://www.brickowl.com/">Brick Owl</a>, converted with the European Central Bank’s rates where needed.'} LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this app.</p></section></div>`;
+  const now = new Date(), day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const exp = $('#exp');
+  exp.download = `LegoSetTracker-${day}.zip`;
+  const target = () => { exp.href = '/export/all' + ($('#wpic')?.checked ? '?pictures=1' : ''); };
+  target();
+  if ($('#wpic')) $('#wpic').onchange = target;
+  $('#imp').onchange = async e => {
+    const f = e.target.files[0];
+    if (f) await importFile(f);
+    if (isCurrent()) e.target.value = '';
+  };
+  if ($('#undo')) $('#undo').onclick = async () => {
+    if (!await confirmBox('Undo the last import?', `Your sets and minifigure characters go back to how they were before the import on ${new Date(s.undo).toLocaleString()}. Changes you made since then are lost.`, 'Undo import')) return;
+    try { await api('/api/import/undo', {}); toast('The import was undone'); } catch (e) { toast(e.message); }
+    route();
+  };
+  if (offline) return;
   const save = async k => {
     try { await api('/api/settings', { rebrickableKey: k }); toast(k ? 'Key saved' : 'Key removed'); route(); } catch (e) { toast(e.message); }
   };
@@ -876,9 +945,10 @@ async function boot() {
   for (let first = true; ; first = false) {
     let s;
     try { s = await api('/api/status'); } catch (e) { s = { error: e.message }; }
+    offline = !!s.offline;
     if (s.ready) break;
     if (s.error && !s.busy) {
-      main.innerHTML = `<div class="setup"><img src="icon.svg" alt=""><h1>The parts catalogue is missing</h1><p>${esc(s.error)}</p><p style="margin-top:18px"><button class="btn primary" id="retry">Try again</button></p></div>`;
+      main.innerHTML = `<div class="setup"><img src="icon.svg" alt=""><h1>The parts catalogue ${offline ? 'could not be opened' : 'is missing'}</h1><p>${esc(s.error)}</p><p style="margin-top:18px"><button class="btn primary" id="retry">Try again</button></p></div>`;
       await new Promise(r => { $('#retry').onclick = r; });
       await api('/api/catalog/update', {}).catch(() => {});
       first = true;

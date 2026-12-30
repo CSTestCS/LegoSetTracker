@@ -1,3 +1,6 @@
 /dist/
 *.exe
 *.syso
+*.p12
+*.jks
+*.keystore

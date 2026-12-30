@@ -1,7 +1,7 @@
 # Lego Set Tracker
 
-A Windows app that keeps an inventory of every LEGO set, part and minifigure you
-own. Enter set numbers and it works out the rest.
+An app for Windows and Android that keeps an inventory of every LEGO set, part and
+minifigure you own. Enter set numbers and it works out the rest.
 
 ## Using it
 
@@ -44,8 +44,31 @@ because the file is not code-signed: choose **More info**, then **Run anyway**.
   character: yes, no, or no to all. Close the question to answer later. In the
   library you can rename characters, combine them and take figures out.
 
+- **Move or back up your list**: Settings exports one file with your sets, their
+  status and found pieces, and your minifigure characters. Import it on another PC or
+  phone, and either add the sets that are missing there or replace the whole list.
+  Every import can be undone.
+
 Rarity is the number of LEGO sets ever released that contain the part in that
 color, including inside minifigures.
+
+## Android
+
+The Android version works without the internet: it has no permission to use it. It
+needs Android 8 or newer and is made for small phones such as the BLU B130DL.
+
+Copy `LegoSetTracker.apk` to the phone and open it. Android asks once to allow
+installing apps from that source.
+
+It has the same sets, parts, minifigures, statuses and attached PDFs. What differs:
+
+- The parts catalogue is inside the app. Sets released later need a newer APK, which
+  installs over the old one and keeps your list.
+- Pictures of sets and minifigures come from the PC: export there with **Include
+  pictures** checked. Single parts are shown as their color.
+- There are no prices, LEGO.com booklets or lists of fan designs. Links open in the
+  phone's browser, and attached PDFs in its PDF viewer.
+- The two versions do not sync. Export and import to move changes across.
 
 ### Where your data is
 
@@ -67,6 +90,9 @@ again. API keys are saved in the first folder too, so do not share it. Images lo
 
 ## Building
 
+For Android, run `./build-android.sh`; its first lines list what it needs. For
+Windows:
+
 With [Go](https://go.dev/dl/) installed, run `./build.sh`. To work on the interface
 in a browser on any system:
 
@@ -86,8 +112,11 @@ go run . -serve 127.0.0.1:8321 -data ./dist/dev
 | `prices.go` | Brick Owl prices |
 | `attachments.go` | PDFs attached to sets |
 | `instructions.go` | LEGO.com booklets and Rebrickable alternates |
+| `transfer.go` | Export and import |
+| `pack.go` | The catalogue in the form the phone carries |
 | `app.go`, `server.go` | Startup, catalogue updates, local API |
 | `window_windows.go` | The app window (WebView2) |
+| `android.go`, `android/` | Library and window of the Android app |
 | `web/` | The interface |
 
 Set, part and minifigure data and images are from

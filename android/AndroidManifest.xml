@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- There is deliberately no uses-permission here: without INTERNET, Android itself keeps this app offline. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.legosettracker.app">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="29" />
+  <application android:label="Lego Set Tracker" android:icon="@mipmap/icon" android:theme="@style/App"
+      android:allowBackup="false" android:extractNativeLibs="true">
+    <activity android:name=".MainActivity" android:launchMode="singleTask" android:exported="true" android:windowSoftInputMode="adjustResize"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|locale|layoutDirection">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <provider android:name=".PdfProvider" android:authorities="com.legosettracker.app.pdf" android:exported="false" android:grantUriPermissions="true" />
+  </application>
+</manifest>

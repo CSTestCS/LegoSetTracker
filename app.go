@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,7 +30,12 @@ type App struct {
 	catalogURL, legoURL, rebrickURL string
 	brickOwlURL, ratesURL           string
 	prices                          *Prices
-	openURL                         func(string) error
+	fetchPic                        func(context.Context, string) ([]byte, error)
+
+	// The phone version never uses the network and brings its files along.
+	offline bool
+	bundled fs.FS
+	openURL func(string) error
 
 	mu       sync.RWMutex // guards the fields below
 	cat      *Catalog
@@ -62,7 +68,7 @@ func newApp(dataDir, cacheDir string) (*App, error) {
 	}
 	a := &App{dataDir: dataDir, cacheDir: cacheDir, coll: coll, lib: lib,
 		catalogURL: defaultCatalogURL, legoURL: defaultLegoURL, rebrickURL: defaultRebrickURL,
-		brickOwlURL: defaultBrickOwlURL, ratesURL: defaultRatesURL, prices: openPrices(cacheDir),
+		brickOwlURL: defaultBrickOwlURL, ratesURL: defaultRatesURL, prices: openPrices(cacheDir), fetchPic: fetchPicture,
 		openURL: openExternal}
 	if err := readJSON(a.settingsPath(), &a.settings); err != nil && !errors.Is(err, os.ErrNotExist) {
 		a.settings = Settings{}
@@ -74,6 +80,13 @@ func (a *App) settingsPath() string { return filepath.Join(a.dataDir, "settings.
 func (a *App) catalogDir() string   { return filepath.Join(a.cacheDir, "catalog") }
 func (a *App) pdfDir() string       { return filepath.Join(a.cacheDir, "instructions") }
 
+func (a *App) catalogFS() fs.FS {
+	if a.bundled != nil {
+		return a.bundled
+	}
+	return os.DirFS(a.catalogDir())
+}
+
 // start loads the saved catalogue, downloading it on the very first run.
 func (a *App) start() {
 	if !a.busy.CompareAndSwap(false, true) {
@@ -82,10 +95,10 @@ func (a *App) start() {
 	a.setState(true, "")
 	go func() {
 		defer a.busy.Store(false)
-		c, err := loadCatalog(a.catalogDir())
-		if err != nil {
+		c, err := loadCatalog(a.catalogFS())
+		if err != nil && !a.offline {
 			err = a.downloadCatalog()
-		} else {
+		} else if err == nil {
 			a.install(c)
 		}
 		a.finish(err)
@@ -93,6 +106,10 @@ func (a *App) start() {
 }
 
 func (a *App) update() bool {
+	if a.offline {
+		a.start()
+		return true
+	}
 	if !a.busy.CompareAndSwap(false, true) {
 		return false
 	}
@@ -156,7 +173,7 @@ func (a *App) downloadCatalog() error {
 		return first
 	}
 	a.downloading.Store(false)
-	c, err := loadCatalog(stage)
+	c, err := loadCatalog(os.DirFS(stage))
 	if err != nil {
 		return fmt.Errorf("the downloaded catalogue could not be read: %w", err)
 	}

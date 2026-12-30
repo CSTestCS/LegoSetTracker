@@ -51,16 +51,16 @@ func (a *App) handler(host string) http.Handler {
 	mux.HandleFunc("POST /api/sets/found", a.ready(a.hFound))
 	mux.HandleFunc("POST /api/sets/reset", a.ready(a.hReset))
 	mux.HandleFunc("GET /api/set", a.ready(a.hSet))
-	mux.HandleFunc("GET /api/set/instructions", a.hInstructions)
-	mux.HandleFunc("GET /api/set/alternates", a.hAlternates)
+	mux.HandleFunc("GET /api/set/instructions", a.online(a.hInstructions))
+	mux.HandleFunc("GET /api/set/alternates", a.online(a.hAlternates))
 	mux.HandleFunc("GET /api/parts", a.ready(a.hParts))
 	mux.HandleFunc("GET /api/part", a.ready(a.hPart))
 	mux.HandleFunc("GET /api/minifig", a.ready(a.hMinifig))
 	mux.HandleFunc("GET /api/settings", a.hSettings)
-	mux.HandleFunc("POST /api/settings", a.hSaveSettings)
-	mux.HandleFunc("POST /api/settings/brickowl", a.hSaveBrickOwl)
-	mux.HandleFunc("GET /api/value", a.ready(a.hValue))
-	mux.HandleFunc("POST /api/pdf", a.hSavePDF)
+	mux.HandleFunc("POST /api/settings", a.online(a.hSaveSettings))
+	mux.HandleFunc("POST /api/settings/brickowl", a.online(a.hSaveBrickOwl))
+	mux.HandleFunc("GET /api/value", a.online(a.ready(a.hValue)))
+	mux.HandleFunc("POST /api/pdf", a.online(a.hSavePDF))
 	mux.HandleFunc("GET /pdf/{id}", a.servePDF(a.pdfDir()))
 	mux.HandleFunc("GET /api/set/pdfs", a.hAttached)
 	mux.HandleFunc("POST /api/set/pdfs", a.ready(a.hAttach))
@@ -72,6 +72,10 @@ func (a *App) handler(host string) http.Handler {
 	mux.HandleFunc("POST /api/open", a.hOpen)
 	mux.HandleFunc("GET /export/sets.csv", a.ready(a.hExportSets))
 	mux.HandleFunc("GET /export/parts.csv", a.ready(a.hExportParts))
+	mux.HandleFunc("GET /export/all", a.ready(a.hExportAll))
+	mux.HandleFunc("POST /api/import", a.ready(a.hImport))
+	mux.HandleFunc("POST /api/import/undo", a.ready(a.hUndoImport))
+	mux.HandleFunc("GET /pic", a.hPicture)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != host {
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -90,6 +94,17 @@ func (a *App) handler(host string) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// online refuses requests that need the internet in the phone version.
+func (a *App) online(fn http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a.offline {
+			fail(w, http.StatusServiceUnavailable, "This app works without the internet.")
+			return
+		}
+		fn(w, r)
+	}
 }
 
 type readyFn func(w http.ResponseWriter, r *http.Request, c *Catalog, o *Owned)
@@ -113,7 +128,7 @@ func (a *App) hStatus(w http.ResponseWriter, r *http.Request) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	s := obj{"ready": a.cat != nil, "busy": a.loading, "error": a.lastErr,
-		"downloading": a.downloading.Load(), "done": a.dlDone.Load(), "total": a.dlTotal.Load()}
+		"downloading": a.downloading.Load(), "done": a.dlDone.Load(), "total": a.dlTotal.Load(), "offline": a.offline}
 	if a.cat != nil {
 		s["date"] = a.cat.Date
 		s["sets"], s["parts"], s["minifigs"] = len(a.cat.Sets), len(a.cat.Parts), len(a.cat.Figs)
@@ -617,7 +632,7 @@ func (a *App) hMinifig(w http.ResponseWriter, r *http.Request, c *Catalog, o *Ow
 func (a *App) hSettings(w http.ResponseWriter, r *http.Request) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	reply(w, obj{"hasKey": a.settings.RebrickableKey != "", "hasBrickOwl": a.settings.BrickOwlKey != "", "dataDir": a.dataDir, "cacheDir": a.cacheDir})
+	reply(w, obj{"hasKey": a.settings.RebrickableKey != "", "hasBrickOwl": a.settings.BrickOwlKey != "", "dataDir": a.dataDir, "cacheDir": a.cacheDir, "undo": a.undoTime()})
 }
 
 func (a *App) hSaveSettings(w http.ResponseWriter, r *http.Request) {

@@ -1,15 +1,35 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#eef1f4, #14191f);
-  --panel: light-dark(#fff, #1d242c);
-  --line: light-dark(#d5dbe1, #323c47);
-  --ink: light-dark(#17212b, #e8edf2);
-  --dim: light-dark(#596673, #9aa8b5);
-  --accent: light-dark(#0f5c9c, #6db6f2);
-  --on-accent: light-dark(#fff, #0c1a26);
+  --bg: #eef1f4;
+  --panel: #fff;
+  --line: #d5dbe1;
+  --ink: #17212b;
+  --dim: #596673;
+  --accent: #0f5c9c;
+  --on-accent: #fff;
   --yellow: #f4b41a;
-  --danger: light-dark(#b3261e, #ff9a90);
+  --danger: #b3261e;
+  --ok-bg: #d9f0dd;
+  --ok-ink: #17552a;
+  --part-bg: #fdebc2;
+  --part-ink: #6b4700;
   --r: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14191f;
+    --panel: #1d242c;
+    --line: #323c47;
+    --ink: #e8edf2;
+    --dim: #9aa8b5;
+    --accent: #6db6f2;
+    --on-accent: #0c1a26;
+    --danger: #ff9a90;
+    --ok-bg: #1d4427;
+    --ok-ink: #b5ecc2;
+    --part-bg: #4d3a0d;
+    --part-ink: #ffdf94;
+  }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -89,7 +109,7 @@ th.r, td.r { text-align: right; white-space: nowrap; }
 th button { border: 0; background: none; padding: 0; cursor: pointer; font-weight: inherit; color: inherit; }
 th[aria-sort] button { color: var(--ink); }
 tr.go { cursor: pointer; }
-tr.go:hover td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+tr.go:hover td { background: var(--bg); background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .pic { width: 52px; height: 52px; object-fit: contain; background: #fff; border-radius: 4px; display: block; }
 div.pic { display: grid; }
 .pname { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; font-weight: 600; color: var(--ink); }
@@ -158,9 +178,9 @@ code { font-family: Consolas, monospace; font-size: 13px; overflow-wrap: anywher
   .split { grid-template-columns: 210px minmax(0, 1fr); gap: 16px; }
 }
 /* Narrow windows drop columns whose content is also in the part name or dialog. */
-@media (max-width: 1100px) { .parts-list :is(th, td):nth-child(4) { display: none; } }
+@media (max-width: 1100px) { .parts-list th:nth-child(4), .parts-list td:nth-child(4) { display: none; } }
 @media (max-width: 900px) {
-  .parts-list :is(th, td):nth-child(5) { display: none; }
+  .parts-list th:nth-child(5), .parts-list td:nth-child(5) { display: none; }
   .parts-list td:nth-child(3) { white-space: normal !important; }
 }
 
@@ -169,8 +189,8 @@ code { font-family: Consolas, monospace; font-size: 13px; overflow-wrap: anywher
 .progress progress { width: 160px; margin: 0; }
 .states { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .state { padding: 1px 8px; border-radius: 3px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); color: var(--dim); }
-.state.complete { background: light-dark(#d9f0dd, #1d4427); border-color: transparent; color: light-dark(#17552a, #b5ecc2); }
-.state.incomplete { background: light-dark(#fdebc2, #4d3a0d); border-color: transparent; color: light-dark(#6b4700, #ffdf94); }
+.state.complete { background: var(--ok-bg); border-color: transparent; color: var(--ok-ink); }
+.state.incomplete { background: var(--part-bg); border-color: transparent; color: var(--part-ink); }
 .find { white-space: nowrap; cursor: default; }
 .tick { display: inline-flex; align-items: center; gap: 6px; }
 .tick .num { min-width: 52px; text-align: center; }
@@ -178,7 +198,7 @@ code { font-family: Consolas, monospace; font-size: 13px; overflow-wrap: anywher
 .tick button:hover:not(:disabled) { border-color: var(--accent); }
 .tick button:disabled { opacity: .4; cursor: default; }
 .tick .all { min-width: 82px; }
-.find.done .all { background: light-dark(#d9f0dd, #1d4427); color: light-dark(#17552a, #b5ecc2); border-color: transparent; font-weight: 600; }
+.find.done .all { background: var(--ok-bg); color: var(--ok-ink); border-color: transparent; font-weight: 600; }
 
 /* Attached PDFs */
 .file { position: relative; }
@@ -205,3 +225,74 @@ code { font-family: Consolas, monospace; font-size: 13px; overflow-wrap: anywher
 .linkish { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .stats .bad { color: var(--danger); }
 a.pick { color: inherit; text-decoration: none; }
+.folder { border: 0; background: none; padding: 0; font-weight: inherit; pointer-events: none; }
+a.btn:not([href]) { opacity: .55; }
+
+/* Phones: tables become lists and the filters fold away. */
+@media (max-width: 640px) {
+  .top { padding: 0 6px; gap: 0; }
+  .brand { display: none; }
+  .top nav { flex: 1; justify-content: space-between; gap: 0; }
+  .top nav a { padding: 15px 9px 12px; }
+  main { padding: 14px 12px 24px; }
+  h1 { font-size: 21px; }
+  .btn, input, select, textarea { min-height: 40px; }
+  input[type=checkbox] { min-width: 20px; min-height: 20px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .hero { grid-template-columns: 1fr; gap: 14px; }
+  .hero .shot { max-height: 230px; }
+  .stepper button { width: 42px; height: 40px; }
+  .tabs button { flex: 1; padding: 11px 4px; }
+  .search { min-width: 100%; }
+  .split { display: block; }
+  .filters { position: static; max-height: none; overflow: visible; padding: 0; margin-bottom: 18px; }
+  .filters:not(.open) > *, .filters:not(.open) #clear { display: none; }
+  .filters:not(.open) > .row { display: flex; }
+  .folder { pointer-events: auto; width: 100%; text-align: left; padding: 9px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+  .folder::after { content: "Show"; float: right; font-weight: 400; color: var(--accent); }
+  .open .folder::after { content: "Hide"; }
+
+  .set-parts, .set-parts tbody, .parts-list, .parts-list tbody { display: block; }
+  .set-parts thead, .parts-list thead { display: none; }
+  .set-parts tr, .parts-list tr { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; padding: 8px 10px; border-top: 1px solid var(--line); }
+  .set-parts td, .parts-list td { border: 0; padding: 0; width: auto !important; }
+  .set-parts td:nth-child(1), .parts-list td:nth-child(1) { grid-row: 1 / span 2; }
+  .set-parts td:nth-child(4), .parts-list td:nth-child(6) { grid-row: 1; grid-column: 3; padding-left: 8px; font-weight: 600; }
+  .set-parts td:nth-child(3), .parts-list td:nth-child(3) { grid-row: 2; grid-column: 2; }
+  .set-parts td:nth-child(n+5) { grid-column: 2 / -1; padding-top: 8px; }
+  .set-parts td.find:empty { display: none; }
+  .set-parts .ghead { display: block; background: var(--bg); }
+  .parts-list td:nth-child(7), .parts-list td:nth-child(8) { grid-row: 3; text-align: left; color: var(--dim); }
+  .parts-list td:nth-child(7) { grid-column: 2; }
+  .parts-list td:nth-child(8) { grid-column: 3; }
+  .parts-list td:nth-child(7)::before { content: "My sets: "; }
+  .parts-list td:nth-child(8)::before { content: "LEGO sets: "; }
+  .tick button { min-width: 42px; height: 40px; }
+
+  .fig > summary { flex-wrap: wrap; gap: 10px; }
+  .fig table .pic { width: 52px; height: 52px; }
+  .fig > summary .grow { flex-basis: 150px; }
+  .chip { padding: 5px 10px; }
+  .row > input[type=search] { flex: 1 1 100%; }
+  .row input.grow { min-width: 0; }
+  #cn { flex-basis: 100%; min-width: 0; }
+  tr.go:hover td { background: none; }
+  dialog { width: 96vw; max-width: 96vw; }
+  .dlg { padding: 16px 14px 18px; }
+  .dlg > .row { flex-wrap: wrap !important; gap: 12px !important; }
+  .dlg .shot { width: 130px; height: 130px; }
+  .dlg .who .shot { height: 130px; }
+  .versus { gap: 8px; }
+  .side { padding: 0 8px 10px; }
+  .sticky { flex-wrap: wrap; }
+  .version { flex-wrap: wrap; }
+  #toast { width: 92vw; max-width: 92vw; bottom: 14px; }
+}
+
+/* Older web components on phones. */
+@supports not (aspect-ratio: 1) { .shot { height: 160px; } }
+.nogap .row > *, .nogap .stats > *, .nogap .chips > *, .nogap .progress > *, .nogap .states > *, .nogap .actions > *,
+.nogap .tick > *, .nogap .add > *, .nogap .pick > *, .nogap .fig > summary > *, .nogap .version > *,
+.nogap .setlist li > *, .nogap .opts label > * { margin: 3px 8px 3px 0; }
+.nogap .filters > * { margin-bottom: 14px; }
+.nogap label.row > select { margin-left: 8px; }

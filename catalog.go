@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
+	"io/fs"
+	"math"
 	"regexp"
+	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -101,8 +103,8 @@ type Catalog struct {
 	invSets  map[int][]subItem
 }
 
-func readCSV(dir, name string, fields int, fn func(r []string) error) error {
-	f, err := os.Open(filepath.Join(dir, name+".csv.gz"))
+func readCSV(fsys fs.FS, name string, fields int, fn func(r []string) error) error {
+	f, err := fsys.Open(name + ".csv.gz")
 	if err != nil {
 		return err
 	}
@@ -160,7 +162,7 @@ func canonWord(w string) string {
 	return w
 }
 
-func loadCatalog(dir string) (*Catalog, error) {
+func loadCatalog(fsys fs.FS) (*Catalog, error) {
 	c := &Catalog{
 		Sets: map[string]*Set{}, Figs: map[string]*Minifig{}, Themes: map[int][2]string{},
 		Categories: map[int]string{}, comboOf: map[[2]int32]int32{}, partIdx: map[string]int32{},
@@ -184,6 +186,8 @@ func loadCatalog(dir string) (*Catalog, error) {
 	var stopOnce sync.Once
 	halt := func() { stopOnce.Do(func() { close(stop) }) }
 	defer halt()
+	_, err := fs.Stat(fsys, packedInventory)
+	packed := err == nil
 	var rowsErr error
 	go func() {
 		defer close(rows)
@@ -197,7 +201,10 @@ func loadCatalog(dir string) (*Catalog, error) {
 				return errors.New("stopped")
 			}
 		}
-		rowsErr = readCSV(dir, "inventory_parts", 6, func(r []string) error {
+		if packed {
+			return
+		}
+		rowsErr = readCSV(fsys, "inventory_parts", 6, func(r []string) error {
 			batch = append(batch, rawRow{atoi(r[0]), r[1], r[2], int32(atoi(r[3])), r[4] == "True" || r[4] == "t", r[5]})
 			if len(batch) == cap(batch) {
 				return send()
@@ -211,13 +218,13 @@ func loadCatalog(dir string) (*Catalog, error) {
 
 	steps := []func() error{
 		func() error {
-			return readCSV(dir, "themes", 3, func(r []string) error {
+			return readCSV(fsys, "themes", 3, func(r []string) error {
 				c.Themes[atoi(r[0])] = [2]string{r[1], r[2]}
 				return nil
 			})
 		},
 		func() error {
-			return readCSV(dir, "colors", 4, func(r []string) error {
+			return readCSV(fsys, "colors", 4, func(r []string) error {
 				colorIdx[r[0]] = int32(len(c.Colors))
 				w := splitWords(r[1])
 				for _, x := range w {
@@ -228,25 +235,21 @@ func loadCatalog(dir string) (*Catalog, error) {
 			})
 		},
 		func() error {
-			return readCSV(dir, "part_categories", 2, func(r []string) error {
+			return readCSV(fsys, "part_categories", 2, func(r []string) error {
 				c.Categories[atoi(r[0])] = r[1]
 				return nil
 			})
 		},
 		func() error {
-			return readCSV(dir, "parts", 4, func(r []string) error {
+			return readCSV(fsys, "parts", 4, func(r []string) error {
 				cat := atoi(r[2])
 				c.partIdx[r[0]] = int32(len(c.Parts))
-				c.Parts = append(c.Parts, Part{
-					Num: r[0], Name: r[1], Cat: cat, Material: r[3], Dims: parseDims(r[1], cat),
-					Printed: strings.Contains(r[1], " Print") || strings.Contains(r[1], " Pattern"),
-					words:   splitWords(r[0] + " " + r[1] + " " + c.Categories[cat]),
-				})
+				c.Parts = append(c.Parts, Part{Num: r[0], Name: r[1], Cat: cat, Material: r[3]})
 				return nil
 			})
 		},
 		func() error {
-			return readCSV(dir, "sets", 6, func(r []string) error {
+			return readCSV(fsys, "sets", 6, func(r []string) error {
 				c.Sets[r[0]] = &Set{r[0], r[1], atoi(r[2]), atoi(r[3]), atoi(r[4]), r[5]}
 				c.SetOrder = append(c.SetOrder, r[0])
 				base := r[0]
@@ -259,7 +262,7 @@ func loadCatalog(dir string) (*Catalog, error) {
 			})
 		},
 		func() error {
-			return readCSV(dir, "minifigs", 4, func(r []string) error {
+			return readCSV(fsys, "minifigs", 4, func(r []string) error {
 				c.Figs[r[0]] = &Minifig{Num: r[0], Name: r[1], NumParts: atoi(r[2]), Img: r[3]}
 				return nil
 			})
@@ -270,6 +273,7 @@ func loadCatalog(dir string) (*Catalog, error) {
 			return nil, err
 		}
 	}
+	c.readPartNames()
 	sort.Slice(c.SetOrder, func(i, j int) bool { return lessNum(c.SetOrder[i], c.SetOrder[j]) })
 	for _, v := range c.variants {
 		sort.Slice(v, func(i, j int) bool { return lessNum(v[i], v[j]) })
@@ -279,7 +283,7 @@ func loadCatalog(dir string) (*Catalog, error) {
 	// A set can have several inventory versions. The newest one is the one whose
 	// totals agree with the official piece count.
 	ver := map[string]int{}
-	if err := readCSV(dir, "inventories", 3, func(r []string) error {
+	if err := readCSV(fsys, "inventories", 3, func(r []string) error {
 		if v := atoi(r[1]); v > ver[r[2]] {
 			ver[r[2]] = v
 			c.invOf[r[2]] = atoi(r[0])
@@ -322,8 +326,13 @@ func loadCatalog(dir string) (*Catalog, error) {
 	if rowsErr != nil {
 		return nil, rowsErr
 	}
+	if packed {
+		if err := c.loadPacked(fsys); err != nil {
+			return nil, err
+		}
+	}
 	sub := func(file string, dst map[int][]subItem) error {
-		return readCSV(dir, file, 3, func(r []string) error {
+		return readCSV(fsys, file, 3, func(r []string) error {
 			id := atoi(r[0])
 			if used[id] {
 				dst[id] = append(dst[id], subItem{r[1], atoi(r[2])})
@@ -337,7 +346,7 @@ func loadCatalog(dir string) (*Catalog, error) {
 	if err := sub("inventory_sets", c.invSets); err != nil {
 		return nil, err
 	}
-	if err := readCSV(dir, "elements", 3, func(r []string) error {
+	if err := readCSV(fsys, "elements", 3, func(r []string) error {
 		p, ok1 := c.partIdx[r[1]]
 		col, ok2 := colorIdx[r[2]]
 		if ok1 && ok2 {
@@ -352,12 +361,33 @@ func loadCatalog(dir string) (*Catalog, error) {
 	if len(c.Sets) == 0 || len(c.Parts) == 0 || len(c.Combos) == 0 {
 		return nil, errors.New("the catalogue files are empty")
 	}
-	if fi, err := os.Stat(filepath.Join(dir, "sets.csv.gz")); err == nil {
+	if b, err := fs.ReadFile(fsys, "date.txt"); err == nil {
+		c.Date = strings.TrimSpace(string(b))
+	} else if fi, err := fs.Stat(fsys, "sets.csv.gz"); err == nil {
 		c.Date = fi.ModTime().UTC().Format("2006-01-02")
 	}
 	c.countRarity()
 	c.loadTraits()
 	return c, nil
+}
+
+// readPartNames works out what the names of the parts say, on every processor
+// core because this is the slowest step.
+func (c *Catalog) readPartNames() {
+	var wg sync.WaitGroup
+	for some := range slices.Chunk(c.Parts, len(c.Parts)/(4*runtime.NumCPU())+1) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range some {
+				p := &some[i]
+				p.Dims = parseDims(p.Name, p.Cat)
+				p.Printed = strings.Contains(p.Name, " Print") || strings.Contains(p.Name, " Pattern")
+				p.words = splitWords(p.Num + " " + p.Name + " " + c.Categories[p.Cat])
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 // countRarity counts in how many distinct sets each part, colour and minifigure
@@ -509,7 +539,7 @@ func leadingInt(s string) (int, string) {
 		i++
 	}
 	if i == 0 {
-		return 1 << 60, s
+		return math.MaxInt, s
 	}
 	return atoi(s[:i]), s[i:]
 }

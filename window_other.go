@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !android
 
 package main
 
@@ -8,7 +8,7 @@ import (
 	"os/exec"
 )
 
-// The released application is Windows only; this keeps development and tests
+// The released desktop application is Windows only; this keeps development and tests
 // possible elsewhere by using the default browser as the window.
 
 func firstInstance() bool { return true }
